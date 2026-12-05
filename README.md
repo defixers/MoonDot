@@ -28,7 +28,7 @@ MoonDot（中文名「月句」）是一个面向 Windows 10 / 11 的个人本�
 ## 功能
 
 - **本地曲库**：添加一个或多个音乐文件夹，自动递归扫描并读取标题、艺术家、专辑、年份、音质等信息。
-- **广泛格式**：MP3、FLAC、WAV、OGG、Opus、M4A/AAC、ALAC、AIFF、PCM、ADPCM 等（由 Symphonia 解码）。
+- **广泛格式**：MP3、FLAC、WAV、OGG、Opus、M4A/AAC、ALAC、AIFF、PCM、ADPCM 等由 Symphonia 解码；安装 FFmpeg 后还可播放 WMA、APE、WavPack、DSD 等格式。
 - **播放控制**：播放 / 暂停、上一首 / 下一首、进度拖动、音量、静音、随机播放、单曲循环 / 列表循环。
 - **播放队列**：从任意列表播放会自动续播当前列表，右键支持「下一首播放」。
 - **收藏与歌单**：收藏歌曲，创建、重命名、删除歌单，把歌曲加入歌单，数据保存在本地。
@@ -123,16 +123,16 @@ pnpm tauri build --no-bundle
 
 ## 支持的音乐格式
 
-MoonDot 使用 Symphonia 解码，实际可播放的格式取决于解码器能力：
+MoonDot 优先使用内置的 Symphonia 解码器；遇到它不支持的格式时，会自动调用本机的 FFmpeg：
 
-- **有损**：MP3、AAC（M4A/MP4）、OGG Vorbis、Opus、ADPCM
-- **无损**：FLAC、ALAC、WAV / AIFF（PCM）
-- **容器**：MP3、FLAC、OGG、WAV、AIFF、M4A/MP4、Matroska 等
-
-扫描器也认识 WMA、APE、WavPack、DSD、MPC 等扩展名，以便未来接入更多解码器；
-如果某个文件暂时无法解码，播放条会给出明确提示，不会让应用卡住。
-
-不支持带 DRM 的音频文件（例如部分受保护的 WMA / M4P）。
+- **内置解码**：MP3、AAC（M4A/MP4）、OGG Vorbis、Opus、ADPCM；FLAC、ALAC、WAV / AIFF（PCM）；Matroska 等容器。
+- **FFmpeg 扩展**：WMA、APE、WavPack、DSD（DSF/DFF）、MPC、TAK、TTA 等。扫描时会自动读取时长，播放、暂停、拖动进度都可用。
+- **FFmpeg 来源**（按顺序查找）：
+  1. 环境变量 `MOONDOT_FFMPEG` 指向 `ffmpeg.exe`；
+  2. 与应用同目录的 `ffmpeg.exe`（或 `ffmpeg\ffmpeg.exe`）；
+  3. 系统 `PATH` 中的 `ffmpeg.exe`。
+- FFmpeg 是可选的，不随应用分发，以保持安装包轻量；请从 [ffmpeg.org](https://ffmpeg.org/download.html) 获取适合 Windows 的构建，并遵守其许可证。
+- 内置解码失败且未找到 FFmpeg 时，播放条会给出明确提示；不支持带 DRM 的音频文件（例如部分受保护的 WMA / M4P）。
 
 ## 项目结构
 
@@ -152,6 +152,7 @@ MoonDot/
 │  │  ├─ models.rs             # 数据结构与音频扩展名表
 │  │  ├─ library.rs            # 曲库扫描、缓存、封面、歌词
 │  │  ├─ audio.rs              # 独立音频线程与播放器状态
+│  │  ├─ ffmpeg.rs             # 可选 FFmpeg 流式解码后端
 │  │  └─ lib.rs                # 应用初始化与命令注册
 │  ├─ capabilities/            # Tauri 权限
 │  ├─ icons/                   # 应用图标
@@ -188,7 +189,7 @@ MoonDot/
 
 ## 路线图
 
-- [ ] 可选接入 FFmpeg 后端，进一步扩大格式覆盖（WMA / APE / DSD 等）
+- [x] 可选接入 FFmpeg 后端，进一步扩大格式覆盖（WMA / APE / DSD 等）
 - [ ] CUE 分轨
 - [ ] 更丰富的标签编辑能力
 - [ ] 自定义主题色与界面密度

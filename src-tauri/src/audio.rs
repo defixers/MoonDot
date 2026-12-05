@@ -5,6 +5,7 @@
 //! isolates every rodio / cpal type inside one thread.
 
 use std::fs::File;
+use std::path::Path;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -13,6 +14,8 @@ use std::time::{Duration, Instant};
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
+
+use crate::ffmpeg;
 
 const DEFAULT_VOLUME: f32 = 0.7;
 const TICK: Duration = Duration::from_millis(100);
@@ -138,6 +141,42 @@ fn fail(snapshot: &Arc<Mutex<AudioSnapshot>>, path: &str, message: &str) {
     state.error = Some(message.to_string());
 }
 
+struct LoadedSource {
+    source: Box<dyn Source + Send>,
+    duration: f64,
+}
+
+/// Prefer the built-in Symphonia decoder. Fall back to an external FFmpeg
+/// process for containers/codecs it does not support (WMA, APE, DSD, ...).
+fn open_source(path: &str, duration_hint: f64) -> Result<LoadedSource, String> {
+    let file = File::open(path).map_err(|error| format!("无法读取文件：{error}"))?;
+    if let Ok(decoder) = Decoder::try_from(file) {
+        let duration = decoder
+            .total_duration()
+            .map(|duration| duration.as_secs_f64())
+            .unwrap_or(duration_hint.max(0.0));
+        return Ok(LoadedSource {
+            source: Box::new(decoder),
+            duration,
+        });
+    }
+
+    let exe = ffmpeg::resolve().ok_or_else(|| {
+        "无法解码该音频格式。可将 ffmpeg.exe 放在应用目录、加入 PATH，或设置 MOONDOT_FFMPEG。"
+            .to_string()
+    })?;
+    let duration = if duration_hint > 0.0 {
+        duration_hint
+    } else {
+        ffmpeg::probe_duration(Path::new(path)).unwrap_or(0.0)
+    };
+    let source = ffmpeg::FfmpegSource::new(exe, Path::new(path), Duration::ZERO, duration)?;
+    Ok(LoadedSource {
+        source: Box::new(source),
+        duration,
+    })
+}
+
 struct Engine {
     device: Option<MixerDeviceSink>,
     player: Option<Player>,
@@ -177,13 +216,8 @@ impl Engine {
     ) -> Result<AudioSnapshot, String> {
         self.ensure_device()?;
 
-        let file = File::open(path).map_err(|error| format!("无法读取文件：{error}"))?;
-        let decoder =
-            Decoder::try_from(file).map_err(|_| "无法解码该音频格式".to_string())?;
-        let duration = decoder
-            .total_duration()
-            .map(|duration| duration.as_secs_f64())
-            .unwrap_or(duration_hint.max(0.0));
+        let loaded = open_source(path, duration_hint)?;
+        let duration = loaded.duration;
 
         if let Some(player) = self.player.take() {
             player.stop();
@@ -196,7 +230,7 @@ impl Engine {
             .mixer();
         let player = Player::connect_new(mixer);
         player.set_volume(self.volume);
-        player.append(decoder);
+        player.append(loaded.source);
         player.play();
 
         self.player = Some(player);

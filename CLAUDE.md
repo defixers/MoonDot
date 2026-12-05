@@ -57,6 +57,7 @@ src-tauri/
   src/models.rs        Track / LibraryData / ScanProgress / CoverData / LyricsData / AppInfo
   src/library.rs       扫描、缓存、封面、歌词、文件夹管理
   src/audio.rs         独立音频线程、rodio Player、状态快照、结束事件
+  src/ffmpeg.rs        可选 FFmpeg 后端：定位、时长探测、PCM 流式解码
   src/lib.rs           Tauri Builder、插件、状态、命令注册
   capabilities/default.json  权限白名单
   tauri.conf.json      窗口、CSP、打包配置
@@ -85,6 +86,19 @@ licenses/                第三方字体许可证
 4. 前端每 250ms 调 `audio_state` 拉取位置；后端每 100ms 更新快照。
 5. 播放自然结束时后端发 `audio:ended` 一次，前端处理循环 / 下一首。
 6. 切歌通过递增 `loadToken` 丢弃过期返回，避免快速点击导致状态错乱。
+
+### 解码回退
+
+`audio.rs` 的 `open_source()` 先尝试内置 `rodio::Decoder`（Symphonia）。失败时才调用
+`ffmpeg.rs`，把外部 FFmpeg 的 PCM 输出包装成自定义 `Source`：
+
+1. `ffmpeg::resolve()` 按 `MOONDOT_FFMPEG` → 应用目录 → PATH 查找 `ffmpeg.exe`，结果用 `OnceLock` 缓存。
+2. 启动 `ffmpeg -f f32le -ac 2 -ar 48000 pipe:1`，从 stdout 预读 16 KiB 后开始播放。
+3. `try_seek` 杀掉旧进程，带 `-ss` 重新启动；`Source::total_duration` 使用扫描时记录的时长。
+4. 仍找不到 FFmpeg 时返回明确的播放错误；核心格式不依赖 FFmpeg。
+
+`library.rs` 在 lofty 读不到时长时会用 `ffmpeg::probe_duration()` 兜底，保证 WMA / APE 等
+格式在列表里有正确时长。修改解码逻辑时保持「内置优先、FFmpeg 只做回退」这个顺序。
 
 ### 持久化
 
@@ -160,6 +174,9 @@ licenses/                第三方字体许可证
 8. **收藏 / 歌单 / 主题 key 不要改名**，否则用户数据丢失；需要迁移就写迁移逻辑。
 9. **Rust 侧不要阻塞主线程**：扫描 / 解析使用 async + rayon，命令保持轻量。
 10. **类型严格**：`tsconfig` 开了 `strict` 与 `noUnusedLocals`；不要用 `any` 绕过。
+11. **FFmpeg 必须是可选的**：不要把它加进 Cargo 依赖或安装包。找不到时只影响额外格式，
+    核心格式必须继续由 Symphonia 播放。播放用的 FFmpeg 进程只能由 `audio.rs` 的音频线程创建和回收；
+    `probe_duration()` 只做短期元数据探测，可以在扫描线程运行。
 
 ## 常见坑
 
@@ -177,6 +194,7 @@ licenses/                第三方字体许可证
 - **从沙箱 / 低完整性环境复制出来的 exe 启动即崩溃（0xc0000409，WebView2 拒绝访问）**：先看 `icacls MoonDot.exe` 末尾的 Mandatory Label。如果是 `Low Mandatory Level`，执行 `icacls MoonDot.exe /setintegritylevel medium`；这是 Windows 完整性级别问题，不是应用代码问题。`pnpm tauri dev` 会通过 `scripts/dev-prepare.mjs` 在启动前自动修复。
 - **字体**：界面字体由 `@fontsource-variable/noto-sans-sc` 提供，`main.ts` 已引入；不要改回 Segoe UI / 微软雅黑，也不要引用在线字体。新增字体必须把 OFL/Apache 等许可证副本放进 `licenses/`。
 - **NSIS 安装包首次构建**：Tauri 会从 GitHub 下载 `nsis_tauri_utils`；网络受限时可设置 `NSIS_PATH` 指向本机 NSIS 目录。安装包默认装到 `%LOCALAPPDATA%\MoonDot`，不需要管理员权限。
+- **FFmpeg 定位**：测试 FFmpeg 回退时设置 `MOONDOT_FFMPEG` 指向 `ffmpeg.exe`；也可以把 `ffmpeg.exe` 放到应用目录。`ffmpeg::resolve()` 有进程内缓存，改环境变量后需重启应用。FFmpeg 缺失不是 bug，核心格式仍应正常播放。
 
 ## 代码风格
 

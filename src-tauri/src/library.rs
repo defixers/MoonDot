@@ -232,6 +232,12 @@ fn read_track(path: &Path, folder: &str) -> Track {
         }
     }
 
+    if track.duration <= 0.0 {
+        if let Some(duration) = crate::ffmpeg::probe_duration(path) {
+            track.duration = duration;
+        }
+    }
+
     track
 }
 
