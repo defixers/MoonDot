@@ -117,6 +117,7 @@ export interface TagUpdate {
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type ResolvedTheme = 'light' | 'dark'
+export type Density = 'compact' | 'standard' | 'spacious'
 
 export type ViewKind = 'library' | 'favorites' | 'playlist' | 'folder' | 'now' | 'settings'
 

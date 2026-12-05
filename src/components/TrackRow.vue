@@ -91,7 +91,7 @@ function onContextMenu(event: MouseEvent) {
 <style scoped>
 .track-row {
   position: relative;
-  height: 56px;
+  height: var(--row-height, 56px);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
   cursor: default;

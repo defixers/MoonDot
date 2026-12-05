@@ -8,6 +8,10 @@
   --titlebar-height: 44px;
   --player-height: 86px;
   --scrollbar-width: 10px;
+  --row-height: 56px;
+  --page-px: 24px;
+  --view-pad-top: 4px;
+  --section-gap: 30px;
 
   --radius-xs: 6px;
   --radius-sm: 9px;
@@ -97,4 +101,45 @@
 
   --cover-shadow: 0 30px 70px rgba(0, 0, 0, 0.55);
   --overlay: rgba(4, 7, 6, 0.45);
+}
+
+/* 界面密度：只改布局尺度，不改视觉语言。 */
+[data-density='compact'] {
+  --sidebar-width: 208px;
+  --titlebar-height: 40px;
+  --player-height: 76px;
+  --row-height: 46px;
+  --page-px: 20px;
+  --view-pad-top: 2px;
+  --section-gap: 22px;
+}
+
+[data-density='spacious'] {
+  --sidebar-width: 252px;
+  --titlebar-height: 48px;
+  --player-height: 94px;
+  --row-height: 64px;
+  --page-px: 32px;
+  --view-pad-top: 8px;
+  --section-gap: 38px;
+}
+
+/* 自定义主题色：由 ui store 写入 --accent-base，其余色阶在这里按明暗推导。 */
+[data-accent='custom'][data-theme='light'] {
+  --accent: var(--accent-base, #2f9e82);
+  --accent-strong: color-mix(in srgb, var(--accent) 78%, #06120f);
+  --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
+  --accent-softer: color-mix(in srgb, var(--accent) 7%, transparent);
+  --bg-active: color-mix(in srgb, var(--accent) 12%, transparent);
+  --bg-app-glow: color-mix(in srgb, var(--accent) 15%, transparent);
+}
+
+[data-accent='custom'][data-theme='dark'] {
+  --accent: color-mix(in srgb, var(--accent-base, #6fd6b8) 82%, #ffffff);
+  --accent-strong: color-mix(in srgb, var(--accent) 78%, #ffffff);
+  --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
+  --accent-softer: color-mix(in srgb, var(--accent) 7%, transparent);
+  --bg-active: color-mix(in srgb, var(--accent) 13%, transparent);
+  --bg-app-glow: color-mix(in srgb, var(--accent) 11%, transparent);
+  --accent-contrast: #061a14;
 }

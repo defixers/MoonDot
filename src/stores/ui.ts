@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import type {
+  Density,
   ResolvedTheme,
   ThemeMode,
   Toast,
@@ -16,6 +17,32 @@ interface PersistedUi {
   themeMode?: ThemeMode
   volume?: number
   muted?: boolean
+  accent?: string | null
+  density?: Density
+}
+
+const DENSITIES: Density[] = ['compact', 'standard', 'spacious']
+
+function normalizeHex(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const hex = value.trim().toLowerCase()
+  return /^#[0-9a-f]{6}$/.test(hex) ? hex : null
+}
+
+function accentContrast(hex: string): string {
+  const raw = hex.slice(1)
+  const channels = [0, 2, 4].map((offset) => Number.parseInt(raw.slice(offset, offset + 2), 16))
+  const dark = document.documentElement.dataset.theme === 'dark'
+  // 暗色主题里主题色会被 CSS 提亮 18%，对比度也要按提亮后的颜色算。
+  const [r, g, b] = channels.map((channel) =>
+    dark ? Math.round(channel + (255 - channel) * 0.18) : channel,
+  )
+  const linear = [r, g, b].map((channel) => {
+    const value = channel / 255
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+  })
+  const luminance = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+  return luminance > 0.56 ? '#061a14' : '#ffffff'
 }
 
 interface ConfirmOptions {
@@ -42,6 +69,40 @@ function readPersisted(): PersistedUi {
 export const useUiStore = defineStore('ui', () => {
   const saved = readPersisted()
 
+  // ---------- accent ----------
+  const accent = ref<string | null>(normalizeHex(saved.accent))
+  const density = ref<Density>(
+    DENSITIES.includes(saved.density as Density) ? (saved.density as Density) : 'standard',
+  )
+
+  function applyAccent() {
+    const root = document.documentElement
+    if (!accent.value) {
+      root.removeAttribute('data-accent')
+      root.style.removeProperty('--accent-base')
+      root.style.removeProperty('--accent-contrast')
+      return
+    }
+    root.dataset.accent = 'custom'
+    root.style.setProperty('--accent-base', accent.value)
+    root.style.setProperty('--accent-contrast', accentContrast(accent.value))
+  }
+
+  function applyDensity() {
+    document.documentElement.dataset.density = density.value
+  }
+
+  function setAccent(value: string | null) {
+    accent.value = normalizeHex(value)
+    applyAccent()
+  }
+
+  function setDensity(value: Density) {
+    if (!DENSITIES.includes(value)) return
+    density.value = value
+    applyDensity()
+  }
+
   // ---------- theme ----------
   const themeMode = ref<ThemeMode>(saved.themeMode ?? 'system')
   const resolvedTheme = ref<ResolvedTheme>('dark')
@@ -58,6 +119,7 @@ export const useUiStore = defineStore('ui', () => {
     const root = document.documentElement
     root.dataset.theme = resolvedTheme.value
     root.style.colorScheme = resolvedTheme.value
+    applyAccent()
   }
 
   function initTheme() {
@@ -69,6 +131,7 @@ export const useUiStore = defineStore('ui', () => {
       if (themeMode.value === 'system') applyTheme()
     })
     applyTheme()
+    applyDensity()
   }
 
   function setTheme(mode: ThemeMode) {
@@ -180,7 +243,7 @@ export const useUiStore = defineStore('ui', () => {
   }
 
   watch(
-    [themeMode, volume, muted],
+    [themeMode, volume, muted, accent, density],
     () => {
       try {
         localStorage.setItem(
@@ -189,6 +252,8 @@ export const useUiStore = defineStore('ui', () => {
             themeMode: themeMode.value,
             volume: volume.value,
             muted: muted.value,
+            accent: accent.value,
+            density: density.value,
           } satisfies PersistedUi),
         )
       } catch {
@@ -201,6 +266,8 @@ export const useUiStore = defineStore('ui', () => {
   return {
     themeMode,
     resolvedTheme,
+    accent,
+    density,
     volume,
     muted,
     effectiveVolume,
@@ -214,6 +281,8 @@ export const useUiStore = defineStore('ui', () => {
     initTheme,
     setTheme,
     toggleTheme,
+    setAccent,
+    setDensity,
     setVolume,
     toggleMute,
     navigate,

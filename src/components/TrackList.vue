@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import {
   computed,
+  nextTick,
   onMounted,
   onUnmounted,
   ref,
   watch,
 } from 'vue'
 import TrackRow from './TrackRow.vue'
+import { useUiStore } from '../stores/ui'
 import type { Track } from '../types'
 
-const ROW_HEIGHT = 56
 const OVERSCAN = 8
 
 const props = defineProps<{
@@ -25,23 +26,31 @@ const emit = defineEmits<{
   contextmenu: [track: Track, event: MouseEvent]
 }>()
 
+const ui = useUiStore()
 const scroller = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
 const viewportHeight = ref(0)
+const rowHeight = ref(56)
 let observer: ResizeObserver | null = null
 
+function syncRowHeight() {
+  const raw = getComputedStyle(document.documentElement).getPropertyValue('--row-height')
+  const parsed = Number.parseFloat(raw)
+  if (Number.isFinite(parsed) && parsed > 0) rowHeight.value = parsed
+}
+
 const startIndex = computed(() =>
-  Math.max(0, Math.floor(scrollTop.value / ROW_HEIGHT) - OVERSCAN),
+  Math.max(0, Math.floor(scrollTop.value / rowHeight.value) - OVERSCAN),
 )
 const endIndex = computed(() =>
   Math.min(
     props.tracks.length,
-    Math.ceil((scrollTop.value + viewportHeight.value) / ROW_HEIGHT) + OVERSCAN,
+    Math.ceil((scrollTop.value + viewportHeight.value) / rowHeight.value) + OVERSCAN,
   ),
 )
 const visibleTracks = computed(() => props.tracks.slice(startIndex.value, endIndex.value))
-const totalHeight = computed(() => props.tracks.length * ROW_HEIGHT)
-const offsetY = computed(() => startIndex.value * ROW_HEIGHT)
+const totalHeight = computed(() => props.tracks.length * rowHeight.value)
+const offsetY = computed(() => startIndex.value * rowHeight.value)
 
 function onScroll(event: Event) {
   scrollTop.value = (event.target as HTMLElement).scrollTop
@@ -49,17 +58,32 @@ function onScroll(event: Event) {
 
 function measure() {
   viewportHeight.value = scroller.value?.clientHeight ?? 0
+  syncRowHeight()
+}
+
+function resetScroll() {
+  scrollTop.value = 0
+  if (scroller.value) scroller.value.scrollTop = 0
 }
 
 watch(
   () => props.tracks,
   () => {
-    scrollTop.value = 0
-    if (scroller.value) scroller.value.scrollTop = 0
+    resetScroll()
+  },
+)
+
+watch(
+  () => ui.density,
+  async () => {
+    await nextTick()
+    syncRowHeight()
+    resetScroll()
   },
 )
 
 onMounted(() => {
+  syncRowHeight()
   measure()
   if (scroller.value && typeof ResizeObserver !== 'undefined') {
     observer = new ResizeObserver(measure)

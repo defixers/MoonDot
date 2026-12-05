@@ -131,20 +131,21 @@ licenses/                第三方字体许可证
 | 内容 | 位置 | key |
 | --- | --- | --- |
 | 曲库索引 | 系统应用数据目录 `library.json` | — |
-| 主题 / 音量 / 静音 | `localStorage` | `moondot.ui` |
+| 主题 / 主题色 / 界面密度 / 音量 / 静音 | `localStorage` | `moondot.ui` |
 | 收藏 | `localStorage` | `moondot.favorites` |
 | 歌单 | `localStorage` | `moondot.playlists` |
 
-`public/theme-init.js` 在首帧前读取 `moondot.ui`，把 `data-theme` 写到 `<html>`，避免主题闪烁。
+`public/theme-init.js` 在首帧前读取 `moondot.ui`，把 `data-theme`、`data-density`、`data-accent` 与主题色变量写到 `<html>`，避免主题闪烁。
 改主题存储格式时要同步修改这个脚本。
 
 ## 设计系统
 
 - 只使用 `src/styles/tokens.css` 里的 CSS 变量，不要在组件里硬编码颜色。
 - 主题通过 `html[data-theme="light" | "dark"]` 切换；`ui.setTheme()` 负责持久化与系统主题监听。
-- 主色是玉石绿（明色 `#2f9e82` / 暗色 `#6fd6b8`），背景是低饱和的绿灰。
+- 默认主色是玉石绿（明色 `#2f9e82` / 暗色 `#6fd6b8`）；设置里可切换 6 组预设色或任意自定义色。自定义色的深浅、悬停色、选中底色由 `[data-accent="custom"]` 规则用 `color-mix` 推导。
+- 界面密度通过 `html[data-density="compact" | "standard" | "spacious"]` 控制，只调整 `--sidebar-width`、`--row-height`、`--page-px` 等布局变量。
 - 字体：`Noto Sans SC Variable`（`@fontsource-variable/noto-sans-sc`，SIL OFL 1.1，本地打包）；标题同样使用它，依靠字重区分层级。
-- 布局：侧栏 `232px` + 主区域 + 底部播放条 `86px`；列表行高 `56px`（TrackList 的虚拟滚动依赖这个常量）。
+- 布局：侧栏、标题栏、播放条、列表行高都由 CSS 变量控制；标准密度为 `232px` / `44px` / `86px` / `56px`，紧凑与宽松会整体缩放。虚拟滚动从 `--row-height` 读取行高，不要在前端另写死数字。
 - 通用类：`.icon-btn`、`.btn`（`btn-primary/soft/ghost/danger/sm`）、`.field`、`.chip`、`.range`、`.track-grid`。
 - 文案使用中文，语气安静、克制；不要加入感叹号堆砌或营销话术。
 - 动效保持短（120–240ms），新增动画考虑 `prefers-reduced-motion`。
@@ -197,7 +198,7 @@ licenses/                第三方字体许可证
 2. **`audio.rs` 需要 `use rodio::Source;`**，否则 `total_duration()` 不可用。
 3. **前端不能直接读文件系统**。所有文件操作走 Rust 命令；封面走 base64 data URL。
 4. **不要引入网络请求**。CSP 是 `default-src 'self'`，任何远端字体 / 图片 / 统计都会失败，也违背产品定位。
-5. **列表虚拟滚动依赖固定行高 56px**。改行高必须同时改 `TrackList.vue` 的 `ROW_HEIGHT` 和 `.track-grid` 样式。
+5. **列表虚拟滚动行高由 `--row-height` 决定**。`TrackRow` 用变量设置高度，`TrackList` 从计算样式读取；改密度变量后两者必须同步，不要新增写死的行高常量。
 6. **主窗口 `visible: false`**，由前端 `getCurrentWindow().show()` 显示；`lib.rs` 有 3 秒兜底显示。改动初始化顺序时保留兜底。
 7. **快速连续切歌靠 `loadToken` 防竞态**，不要删。
 8. **收藏 / 歌单 / 主题 key 不要改名**，否则用户数据丢失；需要迁移就写迁移逻辑。
@@ -212,6 +213,8 @@ licenses/                第三方字体许可证
 13. **标签编辑写原始值**：`get_editable_tags` 返回的是文件里的真实标签，不要用 `Track` 的展示回退
     （如“未知艺术家”）作为编辑初值，否则一次保存会把回退文本写进文件。CUE 虚拟曲目禁止编辑；
     `163 key(Don't modify):` 注释必须保留；移除/替换封面要清空所有图片类型。
+14. **主题色与密度必须首帧生效**：新增/改名 `moondot.ui` 字段时同步改 `ui.ts` 与 `public/theme-init.js`；
+    自定义主题色只写 `--accent-base` / `--accent-contrast`，其余色阶交给 `tokens.css` 的 `data-accent` 规则。
 
 ## 常见坑
 
@@ -232,6 +235,7 @@ licenses/                第三方字体许可证
 - **字体**：界面字体由 `@fontsource-variable/noto-sans-sc` 提供，`main.ts` 已引入；不要改回 Segoe UI / 微软雅黑，也不要引用在线字体。新增字体必须把 OFL/Apache 等许可证副本放进 `licenses/`。
 - **NSIS 安装包首次构建**：Tauri 会从 GitHub 下载 `nsis_tauri_utils`；网络受限时可设置 `NSIS_PATH` 指向本机 NSIS 目录。安装包默认装到 `%LOCALAPPDATA%\MoonDot`，不需要管理员权限。
 - **FFmpeg 定位**：测试 FFmpeg 回退时设置 `MOONDOT_FFMPEG` 指向 `ffmpeg.exe`；也可以把 `ffmpeg.exe` 放到应用目录。`ffmpeg::resolve()` 有进程内缓存，改环境变量后需重启应用。FFmpeg 缺失不是 bug，核心格式仍应正常播放。
+- **主题色 / 密度**：`ui.setAccent()` 只接受 `#rrggbb`，`null` 表示恢复默认；`ui.setDensity()` 只接受三个枚举值。保存后刷新页面应无闪烁，若闪烁检查 `theme-init.js`。
 
 ## 代码风格
 
@@ -261,6 +265,7 @@ pnpm tauri dev
 - [ ] 标签编辑器能读取/保存标题、艺术家、专辑、年份、音轨/碟片、注释、歌词与封面；CUE 曲目入口为只读；保存后列表与正在播放页同步更新。
 - [ ] 收藏、创建歌单、加入歌单、重启应用后数据仍在。
 - [ ] 明 / 暗 / 跟随系统切换正常，重启后保持。
+- [ ] 主题色预设/自定义、三档界面密度即时生效，重启后保持，首屏无闪烁。
 - [ ] 搜索、排序、空状态、右键菜单、弹窗、Toast 不遮挡播放条。
 - [ ] 快速连点下一首不崩、不串歌。
 - [ ] `pnpm build` 的产物 gzip 体积没有明显膨胀（当前 JS 约 60KB gzip）。

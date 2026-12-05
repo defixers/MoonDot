@@ -432,7 +432,7 @@ async function addFolder() {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: 4px 20px 0 24px;
+  padding: var(--view-pad-top) var(--page-px) 0;
 }
 
 .view-header {

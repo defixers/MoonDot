@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import {
   Check,
   Folder,
@@ -15,7 +15,7 @@ import MoonLogo from '../components/MoonLogo.vue'
 import { api } from '../lib/api'
 import { useLibraryStore } from '../stores/library'
 import { useUiStore } from '../stores/ui'
-import type { AppInfo, ThemeMode } from '../types'
+import type { AppInfo, Density, ThemeMode } from '../types'
 
 const library = useLibraryStore()
 const ui = useUiStore()
@@ -30,6 +30,30 @@ const themeOptions: {
   { value: 'light', label: '亮色', icon: Sun },
   { value: 'dark', label: '暗色', icon: Moon },
 ]
+
+const accentPresets: { name: string; value: string | null; color: string }[] = [
+  { name: '玉石（默认）', value: null, color: '#2f9e82' },
+  { name: '天青', value: '#3b8ea5', color: '#3b8ea5' },
+  { name: '靛蓝', value: '#5c6bc0', color: '#5c6bc0' },
+  { name: '黛紫', value: '#8b6fb3', color: '#8b6fb3' },
+  { name: '赭橙', value: '#c07a4a', color: '#c07a4a' },
+  { name: '绯红', value: '#c25f6e', color: '#c25f6e' },
+]
+
+const densityOptions: { value: Density; label: string }[] = [
+  { value: 'compact', label: '紧凑' },
+  { value: 'standard', label: '标准' },
+  { value: 'spacious', label: '宽松' },
+]
+
+const accentIsCustom = computed(
+  () => !!ui.accent && !accentPresets.some((preset) => preset.value === ui.accent),
+)
+
+function onAccentInput(event: Event) {
+  const target = event.target as HTMLInputElement
+  ui.setAccent(target.value)
+}
 
 const shortcuts = [
   { keys: 'Space', label: '播放 / 暂停' },
@@ -91,6 +115,59 @@ async function removeFolder(folder: string) {
             </span>
             <Check v-if="ui.themeMode === option.value" :size="15" class="theme-check" />
           </button>
+        </div>
+
+        <div class="preference-card card">
+          <div class="preference-row">
+            <div class="preference-copy">
+              <span class="preference-label">主题色</span>
+              <span class="preference-hint">会随明暗主题自动调整深浅</span>
+            </div>
+            <div class="accent-control">
+              <button
+                v-for="preset in accentPresets"
+                :key="preset.name"
+                class="accent-swatch"
+                :class="{ 'is-active': ui.accent === preset.value }"
+                :style="{ background: preset.color }"
+                :title="preset.name"
+                :aria-label="preset.name"
+                @click="ui.setAccent(preset.value)"
+              />
+              <label
+                class="accent-picker"
+                :class="{ 'is-active': accentIsCustom }"
+                title="自定义主题色"
+              >
+                <input
+                  type="color"
+                  :value="ui.accent ?? '#2f9e82'"
+                  aria-label="自定义主题色"
+                  @input="onAccentInput"
+                />
+                <span
+                  class="accent-picker-dot"
+                  :style="{ background: ui.accent ?? '#2f9e82' }"
+                />
+              </label>
+            </div>
+          </div>
+          <div class="preference-row">
+            <div class="preference-copy">
+              <span class="preference-label">界面密度</span>
+              <span class="preference-hint">影响列表行高与页面留白</span>
+            </div>
+            <div class="density-segmented">
+              <button
+                v-for="option in densityOptions"
+                :key="option.value"
+                :class="{ 'is-active': ui.density === option.value }"
+                @click="ui.setDensity(option.value)"
+              >
+                {{ option.label }}
+              </button>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -211,7 +288,7 @@ async function removeFolder(folder: string) {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 4px 26px 40px;
+  padding: var(--view-pad-top) var(--page-px) 40px;
 }
 
 .settings-inner {
@@ -247,7 +324,7 @@ async function removeFolder(folder: string) {
 }
 
 .settings-section {
-  margin-bottom: 30px;
+  margin-bottom: var(--section-gap);
 }
 
 .section-head {
@@ -346,6 +423,152 @@ async function removeFolder(folder: string) {
   margin-left: auto;
   color: var(--accent);
   flex: none;
+}
+
+.preference-card {
+  margin-top: 10px;
+}
+
+.preference-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 13px 15px;
+}
+
+.preference-row + .preference-row {
+  border-top: 1px solid var(--border);
+}
+
+.preference-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.preference-label {
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.preference-hint {
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+}
+
+.accent-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.accent-swatch {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.accent-swatch:hover {
+  transform: scale(1.08);
+}
+
+.accent-swatch.is-active {
+  box-shadow:
+    0 0 0 2px var(--bg-elevated),
+    0 0 0 4px var(--accent);
+}
+
+.accent-picker {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  padding: 2px;
+  border-radius: 50%;
+  background: conic-gradient(
+    #d95d5d,
+    #d9a05d,
+    #c7c25d,
+    #6fbf7d,
+    #5da8d9,
+    #7d6fd9,
+    #d95d9e,
+    #d95d5d
+  );
+  cursor: pointer;
+  flex: none;
+  opacity: 0.58;
+  transition:
+    opacity var(--duration-fast) var(--ease),
+    transform var(--duration-fast) var(--ease);
+}
+
+.accent-picker:hover,
+.accent-picker.is-active {
+  opacity: 1;
+}
+
+.accent-picker:hover {
+  transform: scale(1.08);
+}
+
+.accent-picker input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.accent-picker.is-active {
+  box-shadow:
+    0 0 0 2px var(--bg-elevated),
+    0 0 0 4px var(--accent);
+}
+
+.accent-picker-dot {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 2px solid var(--bg-elevated);
+  border-radius: 50%;
+}
+
+.density-segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  flex: none;
+}
+
+.density-segmented button {
+  padding: 5px 12px;
+  border-radius: 6px;
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  transition:
+    background var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
+}
+
+.density-segmented button:hover {
+  color: var(--text-secondary);
+}
+
+.density-segmented button.is-active {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
 }
 
 .folder-empty {
