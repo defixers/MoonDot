@@ -49,6 +49,98 @@ export const useLibraryStore = defineStore('library', () => {
     return Math.round((progress.scanned / progress.total) * 100)
   })
 
+  /** Folder tree derived from the scanned filesystem + track paths. */
+  const folderIndex = computed(() => {
+    const childMap = new Map<string, Set<string>>()
+    const countMap = new Map<string, number>()
+    const actual = new Map<string, string>()
+
+    const ensure = (path: string) => {
+      const key = path.toLowerCase()
+      const existing = actual.get(key)
+      if (existing) return existing
+      actual.set(key, path)
+      childMap.set(key, new Set())
+      countMap.set(key, 0)
+      return path
+    }
+
+    const rootOf = (folder: string): string | undefined => {
+      const lower = folder.toLowerCase()
+      return data.value.folders.find((item) => {
+        const normalized = item.toLowerCase()
+        return lower === normalized || lower.startsWith(`${normalized}\\`)
+      })
+    }
+
+    const link = (folder: string): string | null => {
+      const root = rootOf(folder)
+      if (!root) return null
+      ensure(root)
+      let current = root
+      for (const segment of folder.slice(root.length).split('\\').filter(Boolean)) {
+        const next = `${current}\\${segment}`
+        ensure(next)
+        childMap.get(current.toLowerCase())?.add(next)
+        current = next
+      }
+      return current
+    }
+
+    for (const root of data.value.folders) ensure(root)
+
+    // Scan also records directories that contain no audio, so empty
+    // subfolders remain browsable in the sidebar.
+    for (const folder of data.value.folderPaths ?? []) link(folder)
+
+    for (const track of data.value.tracks) {
+      const folder = track.folder
+      const root = rootOf(folder)
+      if (!root) continue
+      let current = root
+      countMap.set(current.toLowerCase(), (countMap.get(current.toLowerCase()) ?? 0) + 1)
+      const segments = folder.slice(root.length).split('\\').filter(Boolean)
+      for (const segment of segments) {
+        const next = `${current}\\${segment}`
+        ensure(next)
+        const parentKey = current.toLowerCase()
+        childMap.get(parentKey)?.add(next)
+        current = next
+        countMap.set(current.toLowerCase(), (countMap.get(current.toLowerCase()) ?? 0) + 1)
+      }
+    }
+
+    childMap.forEach((set, key) => {
+      childMap.set(
+        key,
+        new Set([...set].sort((a, b) => a.localeCompare(b, 'zh'))),
+      )
+    })
+    return { childMap, countMap }
+  })
+
+  function folderChildren(folder: string): string[] {
+    return [...(folderIndex.value.childMap.get(folder.toLowerCase()) ?? [])]
+  }
+
+  function folderTrackCountDeep(folder: string): number {
+    return folderIndex.value.countMap.get(folder.toLowerCase()) ?? 0
+  }
+
+  function folderTracksDeep(folder: string): Track[] {
+    const lower = folder.toLowerCase()
+    const prefix = `${lower}\\`
+    return data.value.tracks.filter((track) => {
+      const current = track.folder.toLowerCase()
+      return current === lower || current.startsWith(prefix)
+    })
+  }
+
+  function isFolderRoot(folder: string): boolean {
+    const lower = folder.toLowerCase()
+    return data.value.folders.some((root) => root.toLowerCase() === lower)
+  }
+
   let unlisten: UnlistenFn | null = null
 
   async function init() {
@@ -189,5 +281,9 @@ export const useLibraryStore = defineStore('library', () => {
     updateTrack,
     folderName,
     folderTrackCount,
+    folderChildren,
+    folderTrackCountDeep,
+    folderTracksDeep,
+    isFolderRoot,
   }
 })

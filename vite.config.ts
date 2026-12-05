@@ -26,7 +26,9 @@ export default defineConfig(() => ({
       : undefined,
     watch: {
       // 3. tell Vite to ignore watching `src-tauri`
-      ignored: ["**/src-tauri/**"],
+      //    `.tmp` holds headless Edge profiles used by UI checks; watching them causes EBUSY errors
+      //    and spurious full-page reloads while Chrome keeps the files open.
+      ignored: ["**/src-tauri/**", "**/.tmp/**", "**/release/**"],
     },
   },
 }));

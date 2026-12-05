@@ -37,11 +37,18 @@ pub struct LibraryState {
 
 impl LibraryState {
     pub fn load(cache_path: PathBuf) -> Self {
-        let data = fs::read(&cache_path)
+        let mut data = fs::read(&cache_path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<LibraryData>(&bytes).ok())
             .filter(|data| data.version == CACHE_VERSION)
             .unwrap_or_default();
+        // Older scans stored the scan root as every track's folder. Repair
+        // cached entries on load so subfolder views work without a rescan.
+        for track in &mut data.tracks {
+            if let Some(parent) = Path::new(&track.path).parent() {
+                track.folder = parent.to_string_lossy().to_string();
+            }
+        }
         Self {
             data: Mutex::new(data),
             cache_path,
@@ -95,6 +102,24 @@ pub fn normalize_dir(folder: &str) -> String {
     text
 }
 
+/// True when `path` is `folder` itself or lives below it.
+fn is_within(path: &str, folder: &str) -> bool {
+    let path = path.to_lowercase();
+    let mut folder = folder.to_lowercase();
+    while folder.len() > 3 && folder.ends_with('\\') {
+        folder.pop();
+    }
+    path == folder || path.starts_with(&format!("{folder}\\"))
+}
+
+fn is_excluded(path: &Path, excluded: &[String]) -> bool {
+    if excluded.is_empty() {
+        return false;
+    }
+    let text = path.to_string_lossy();
+    excluded.iter().any(|folder| is_within(&text, folder))
+}
+
 fn extension(path: &Path) -> Option<String> {
     path.extension()
         .and_then(|ext| ext.to_str())
@@ -109,7 +134,7 @@ fn is_audio(path: &Path) -> bool {
 }
 
 /// Walk the given roots and return every audio file, deduplicated by path.
-fn discover_files(folders: &[String]) -> Vec<(PathBuf, String)> {
+fn discover_files(folders: &[String], excluded: &[String]) -> Vec<(PathBuf, String)> {
     let mut files: Vec<(PathBuf, String)> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for folder in folders {
@@ -126,12 +151,21 @@ fn discover_files(folders: &[String]) -> Vec<(PathBuf, String)> {
                 continue;
             }
             let path = entry.path();
+            if is_excluded(path, excluded) {
+                continue;
+            }
             if !is_audio(path) {
                 continue;
             }
             let key = path.to_string_lossy().to_lowercase();
             if seen.insert(key) {
-                files.push((path.to_path_buf(), folder.clone()));
+                // Keep the track's real parent directory, not the scan root;
+                // otherwise every file in a nested folder claims to live at root.
+                let parent = path
+                    .parent()
+                    .map(|value| value.to_string_lossy().to_string())
+                    .unwrap_or_else(|| folder.clone());
+                files.push((path.to_path_buf(), parent));
             }
         }
     }
@@ -143,7 +177,7 @@ fn discover_files(folders: &[String]) -> Vec<(PathBuf, String)> {
     files
 }
 
-fn discover_cue_files(folders: &[String]) -> Vec<(PathBuf, String)> {
+fn discover_cue_files(folders: &[String], excluded: &[String]) -> Vec<(PathBuf, String)> {
     let mut files: Vec<(PathBuf, String)> = Vec::new();
     let mut seen = HashSet::new();
     for folder in folders {
@@ -160,12 +194,19 @@ fn discover_cue_files(folders: &[String]) -> Vec<(PathBuf, String)> {
                 continue;
             }
             let path = entry.path();
+            if is_excluded(path, excluded) {
+                continue;
+            }
             if extension(path).as_deref() != Some("cue") {
                 continue;
             }
             let key = path.to_string_lossy().to_lowercase();
             if seen.insert(key) {
-                files.push((path.to_path_buf(), folder.clone()));
+                let parent = path
+                    .parent()
+                    .map(|value| value.to_string_lossy().to_string())
+                    .unwrap_or_else(|| folder.clone());
+                files.push((path.to_path_buf(), parent));
             }
         }
     }
@@ -425,7 +466,43 @@ fn read_track(path: &Path, folder: &str) -> Track {
     track
 }
 
-async fn scan_folders(app: &AppHandle, folders: &[String]) -> Result<Vec<Track>, String> {
+/// Walk the given roots and return every directory, including empty subfolders.
+fn discover_folders(folders: &[String], excluded: &[String]) -> Vec<String> {
+    let mut result = Vec::new();
+    let mut seen = HashSet::new();
+    for folder in folders {
+        let root = Path::new(folder);
+        if !root.is_dir() {
+            continue;
+        }
+        for entry in WalkDir::new(root)
+            .follow_links(false)
+            .into_iter()
+            .filter_map(Result::ok)
+        {
+            if !entry.file_type().is_dir() {
+                continue;
+            }
+            let path = entry.path();
+            if is_excluded(path, excluded) {
+                continue;
+            }
+            let path = path.to_string_lossy().to_string();
+            let key = path.to_lowercase();
+            if seen.insert(key) {
+                result.push(path);
+            }
+        }
+    }
+    result.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()));
+    result
+}
+
+async fn scan_folders(
+    app: &AppHandle,
+    folders: &[String],
+    excluded: &[String],
+) -> Result<(Vec<Track>, Vec<String>), String> {
     // Quick validation: at least one folder has to be usable.
     let usable: Vec<String> = folders
         .iter()
@@ -436,10 +513,10 @@ async fn scan_folders(app: &AppHandle, folders: &[String]) -> Result<Vec<Track>,
         return Err("没有可扫描的文件夹，请检查文件夹是否仍然存在".to_string());
     }
 
-    let cue_files = discover_cue_files(&usable);
+    let cue_files = discover_cue_files(&usable, excluded);
     let cue_groups = parse_cue_files(&cue_files);
     let (cue_tracks, referenced) = build_cue_tracks(&cue_groups);
-    let files: Vec<(PathBuf, String)> = discover_files(&usable)
+    let files: Vec<(PathBuf, String)> = discover_files(&usable, excluded)
         .into_iter()
         .filter(|(path, _)| !referenced.contains(&path.to_string_lossy().to_lowercase()))
         .collect();
@@ -486,7 +563,8 @@ async fn scan_folders(app: &AppHandle, folders: &[String]) -> Result<Vec<Track>,
             phase: "done",
         },
     );
-    Ok(tracks)
+    let folder_paths = discover_folders(&usable, excluded);
+    Ok((tracks, folder_paths))
 }
 
 fn sort_tracks(tracks: &mut [Track]) {
@@ -506,8 +584,10 @@ fn commit(
     state: &LibraryState,
     mut data: LibraryData,
     tracks: Vec<Track>,
+    folder_paths: Vec<String>,
 ) -> LibraryData {
     data.tracks = tracks;
+    data.folder_paths = folder_paths;
     data.scanned_at = now_secs();
     sort_tracks(&mut data.tracks);
     *state.data.lock().unwrap() = data.clone();
@@ -535,18 +615,21 @@ pub async fn add_library_folder(
     }
 
     let mut data = state.data.lock().unwrap().clone();
-    if data
+    let already_added = data
         .folders
         .iter()
-        .any(|existing| existing.eq_ignore_ascii_case(&folder))
-    {
-        return Ok(data);
+        .any(|existing| existing.eq_ignore_ascii_case(&folder));
+    if !already_added {
+        data.folders.push(folder.clone());
     }
-    data.folders.push(folder);
+    // Re-adding a folder should restore any of its excluded subfolders.
+    data.excluded_folders
+        .retain(|excluded| !is_within(excluded, &folder) && !is_within(&folder, excluded));
     data.version = CACHE_VERSION;
 
-    let tracks = scan_folders(&app, &data.folders).await?;
-    Ok(commit(&state, data, tracks))
+    let (tracks, folder_paths) =
+        scan_folders(&app, &data.folders, &data.excluded_folders).await?;
+    Ok(commit(&state, data, tracks, folder_paths))
 }
 
 #[tauri::command]
@@ -558,8 +641,9 @@ pub async fn rescan_library(
     if data.folders.is_empty() {
         return Ok(data);
     }
-    let tracks = scan_folders(&app, &data.folders).await?;
-    Ok(commit(&state, data, tracks))
+    let (tracks, folder_paths) =
+        scan_folders(&app, &data.folders, &data.excluded_folders).await?;
+    Ok(commit(&state, data, tracks, folder_paths))
 }
 
 #[tauri::command]
@@ -569,11 +653,40 @@ pub async fn remove_library_folder(
     folder: String,
 ) -> Result<LibraryData, String> {
     let folder = normalize_dir(&folder);
+    if folder.is_empty() {
+        return Err("文件夹路径为空".to_string());
+    }
     let mut data = state.data.lock().unwrap().clone();
-    data.folders
-        .retain(|existing| !existing.eq_ignore_ascii_case(&folder));
+    let is_root = data
+        .folders
+        .iter()
+        .any(|existing| existing.eq_ignore_ascii_case(&folder));
+    if is_root {
+        data.folders
+            .retain(|existing| !existing.eq_ignore_ascii_case(&folder));
+        // A removed root may be re-added later; drop old subtree exclusions.
+        data.excluded_folders
+            .retain(|excluded| !is_within(excluded, &folder));
+    } else {
+        let belongs = data
+            .folders
+            .iter()
+            .any(|root| is_within(&folder, root));
+        if !belongs {
+            return Err("该文件夹不属于当前曲库".to_string());
+        }
+        if !data
+            .excluded_folders
+            .iter()
+            .any(|excluded| excluded.eq_ignore_ascii_case(&folder))
+        {
+            data.excluded_folders.push(folder.clone());
+        }
+    }
     data.tracks
-        .retain(|track| !track.folder.eq_ignore_ascii_case(&folder));
+        .retain(|track| !is_within(&track.folder, &folder) && !is_within(&track.path, &folder));
+    data.folder_paths
+        .retain(|path| !is_within(path, &folder));
     data.scanned_at = now_secs();
     *state.data.lock().unwrap() = data.clone();
     save_cache_async(&state, &data);

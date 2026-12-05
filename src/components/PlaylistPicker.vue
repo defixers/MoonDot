@@ -31,7 +31,7 @@ function allIncluded(id: string): boolean {
 function addTo(id: string) {
   const playlist = playlists.get(id)
   if (!playlist) return
-  const added = playlists.addTracks(id, props.tracks)
+  const added = playlists.addTracks(id, props.tracks.map((track) => track.id))
   if (added === 0) {
     ui.toast(`这些歌曲已在「${playlist.name}」中`, 'info')
   } else {
@@ -49,7 +49,7 @@ function createAndAdd() {
     creating.value = false
     return
   }
-  const added = playlists.addTracks(id, props.tracks)
+  const added = playlists.addTracks(id, props.tracks.map((track) => track.id))
   ui.toast(`已创建「${name}」并添加 ${added} 首`, 'success')
   emit('close')
 }
@@ -64,17 +64,18 @@ function createAndAdd() {
       </div>
 
       <button
-        v-for="playlist in playlists.playlists"
-        :key="playlist.id"
+        v-for="entry in playlists.flatList"
+        :key="entry.playlist.id"
         class="picker-row"
-        @click="addTo(playlist.id)"
+        :style="{ paddingLeft: `${9 + entry.depth * 16}px` }"
+        @click="addTo(entry.playlist.id)"
       >
         <span class="picker-icon">
           <ListMusic :size="15" />
         </span>
-        <span class="picker-name">{{ playlist.name }}</span>
-        <span class="picker-count">{{ playlist.trackIds.length }} 首</span>
-        <Check v-if="allIncluded(playlist.id)" :size="14" class="picker-check" />
+        <span class="picker-name">{{ entry.playlist.name }}</span>
+        <span class="picker-count">{{ playlists.trackIdsDeep(entry.playlist.id).length }} 首</span>
+        <Check v-if="allIncluded(entry.playlist.id)" :size="14" class="picker-check" />
       </button>
 
       <form class="picker-create" @submit.prevent="createAndAdd">

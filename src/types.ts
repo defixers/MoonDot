@@ -36,6 +36,8 @@ export interface Track {
 export interface LibraryData {
   version: number
   folders: string[]
+  folderPaths?: string[]
+  excludedFolders?: string[]
   tracks: Track[]
   scannedAt: number
 }
@@ -141,6 +143,8 @@ export interface Playlist {
   id: string
   name: string
   trackIds: string[]
+  /** Parent playlist id; null/undefined means a top-level playlist. */
+  parentId?: string | null
 }
 
 export type ToastKind = 'info' | 'success' | 'error'

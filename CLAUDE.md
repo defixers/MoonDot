@@ -48,8 +48,8 @@ src/
   stores/ui.ts         主题、音量、当前视图、搜索、Toast、Confirm
   stores/library.ts    曲库、扫描进度、收藏、文件夹
   stores/player.ts     播放队列、播放状态轮询、歌词、循环/随机
-  stores/playlists.ts  本地歌单 CRUD
-  components/          TitleBar、SideBar、TrackList、PlayerBar、NowPlaying…
+  stores/playlists.ts  多层歌单树：嵌套、移动、整树删除、深度取歌
+  components/          TitleBar、SideBar、PlaylistNode、FolderNode、TrackList、PlayerBar…
   views/               LibraryView、NowPlayingView、SettingsView
   styles/tokens.css    设计令牌（明暗主题）
   styles/base.css      重置、应用布局、通用控件
@@ -76,8 +76,9 @@ licenses/                第三方字体许可证
 2. `invoke('add_library_folder', { folder })` → `library.rs` 规范化路径、写入 `LibraryData.folders`。
 3. `walkdir` 枚举音频文件，`rayon` 并行解析 `lofty` 元数据。
 4. 同时扫描 `.cue`：解析后把整轨镜像展开成虚拟曲目，原音频文件不再作为整轨重复加入。
-5. 每处理 25 首发出 `library:scan-progress` 事件；前端 `library.ts` 监听并更新进度条。
-6. 扫描完成后排序、写缓存、返回完整 `LibraryData`。
+5. 同一轮遍历记录所有目录（包括没有音频的空子文件夹），写入 `LibraryData.folderPaths`；侧栏文件夹树因此能浏览真实目录结构。
+6. 每处理 25 首发出 `library:scan-progress` 事件；前端 `library.ts` 监听并更新进度条。
+7. 扫描完成后排序、写缓存、返回完整 `LibraryData`。
 
 缓存文件：`{app_data_dir}/library.json`，当前 `version = 3`（v1 没有 `cue` 字段，v2 没有音轨/碟片总数与注释字段）。
 修改数据结构时**必须**升版本或在 `load` 时做迁移，否则旧缓存会让新字段为 `null`。
@@ -134,6 +135,15 @@ licenses/                第三方字体许可证
 
 `library.rs` 在 lofty 读不到时长时会用 `ffmpeg::probe_duration()` 兜底，保证 WMA / APE 等
 格式在列表里有正确时长。修改解码逻辑时保持「内置优先、FFmpeg 只做回退」这个顺序。
+
+### 多层播放列表与按层随机
+
+1. `Playlist.parentId` 表示父列表；`null` 为顶层。读取时会把缺失父级或成环的数据修复为顶层，避免历史数据损坏整棵树。
+2. `children()` / `flatList` 提供树和带缩进的扁平列表；`descendantIds()` 带环保护，`trackIdsDeep()` 汇总整棵子树并去重。
+3. `SideBar` 的 `PlaylistNode` 支持拖动重排：拖到另一个列表行上成为它的子列表，拖到「播放列表」标题上回到顶层；`move()` 会拒绝把列表移进自己的子树。
+4. 删除使用 `removeTree()`：连同子列表一起删；普通 `remove()` 只删自己并把子列表提升到原父级。
+5. 文件夹树由扫描结果里的 `LibraryData.folderPaths`（真实目录，含空子文件夹）和 `Track.folder` 共同构建：`folderIndex` 先建立完整目录父子关系，再叠加曲目数量；旧缓存没有 `folderPaths` 时会退回只看曲目路径。`folderTracksDeep()` 取整棵子树。
+6. 每个 `PlaylistNode` / `FolderNode` 悬停时显示随机按钮：`shuffleAndPlay()` 打开随机模式后，从该节点整棵子树的去重曲目里随机起播。顶层列表随机就是「大范围随机」，子列表 / 子文件夹随机就是「只在某一层随机」。
 
 ### 持久化
 
@@ -230,6 +240,7 @@ licenses/                第三方字体许可证
     更新显示时必须先 `DisplayUpdater::ClearAll()` 再 `SetType(MediaPlaybackType::Music)`，否则 Windows 会报
     `0x80070032` 并清空标题/艺术家。系统按钮只能通过 `media:control` 事件回到前端处理，不要在 Rust 侧直接切歌。
 16. **SMTC 缩略图与元数据分开同步**：`media_cover` 在 `media_update` 之后发送；`ClearAll()` 会同时清掉缩略图，清空封面时必须重新设置媒体类型和当前元数据，否则控制中心会变成空白。
+17. **歌单是树，不是平铺数组**：`Playlist.parentId` 是唯一层级来源；读取必须修复孤儿/环，移动必须拒绝移进自己的子树，删除整棵子树用 `removeTree()`。按层随机一律走 `trackIdsDeep()`，不要只读当前层 `trackIds`，否则“大范围随机”会漏掉子列表。
 
 ## 常见坑
 
@@ -249,6 +260,7 @@ licenses/                第三方字体许可证
 - **从沙箱 / 低完整性环境复制出来的 exe 启动即崩溃（0xc0000409，WebView2 拒绝访问）**：先看 `icacls MoonDot.exe` 末尾的 Mandatory Label。如果是 `Low Mandatory Level`，执行 `icacls MoonDot.exe /setintegritylevel medium`；这是 Windows 完整性级别问题，不是应用代码问题。`pnpm tauri dev` 会通过 `scripts/dev-prepare.mjs` 在启动前自动修复。
 - **字体**：界面字体由 `@fontsource-variable/noto-sans-sc` 提供，`main.ts` 已引入；不要改回 Segoe UI / 微软雅黑，也不要引用在线字体。新增字体必须把 OFL/Apache 等许可证副本放进 `licenses/`。
 - **NSIS 安装包首次构建**：Tauri 会从 GitHub 下载 `nsis_tauri_utils`；网络受限时可设置 `NSIS_PATH` 指向本机 NSIS 目录。安装包默认装到 `%LOCALAPPDATA%\MoonDot`，不需要管理员权限。
+- **安装路径记忆**：NSIS 会从 `HKCU\Software\归尘回梦\MoonDot` 读取上次安装目录。测试安装不要用临时路径，测试后应删除该键，否则用户正式安装时会被带到测试目录。
 - **FFmpeg 定位**：测试 FFmpeg 回退时设置 `MOONDOT_FFMPEG` 指向 `ffmpeg.exe`；也可以把 `ffmpeg.exe` 放到应用目录。`ffmpeg::resolve()` 有进程内缓存，改环境变量后需重启应用。FFmpeg 缺失不是 bug，核心格式仍应正常播放。
 - **主题色 / 密度**：`ui.setAccent()` 只接受 `#rrggbb`，`null` 表示恢复默认；`ui.setDensity()` 只接受三个枚举值。保存后刷新页面应无闪烁，若闪烁检查 `theme-init.js`。
 - **SMTC 元数据**：`DisplayUpdater` 的 `ClearAll()` 会重置媒体类型；顺序必须是 ClearAll → SetType → MusicProperties → Update。窗口句柄必须取主窗口（`main`），不是 WebView 子窗口。
@@ -280,6 +292,7 @@ pnpm tauri dev
 - [ ] 含 `.cue` 的专辑只显示分轨曲目（不重复显示整轨），每轨时长正确，切轨位置正确，拖动和收藏正常。
 - [ ] 标签编辑器能读取/保存标题、艺术家、专辑、年份、音轨/碟片、注释、歌词与封面；CUE 曲目入口为只读；保存后列表与正在播放页同步更新。
 - [ ] 收藏、创建歌单、加入歌单、重启应用后数据仍在。
+- [ ] 歌单可拖到另一个歌单下形成多层；父/子列表的计数正确；删除父列表会连同子列表删除；每个歌单和文件夹的随机按钮只从该节点整棵子树取歌。
 - [ ] 明 / 暗 / 跟随系统切换正常，重启后保持。
 - [ ] 主题色预设/自定义、三档界面密度即时生效，重启后保持，首屏无闪烁。
 - [ ] 搜索、排序、空状态、右键菜单、弹窗、Toast 不遮挡播放条。

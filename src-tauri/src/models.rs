@@ -84,6 +84,14 @@ pub struct Track {
 pub struct LibraryData {
     pub version: u32,
     pub folders: Vec<String>,
+    /// Every directory under the library roots (including empty folders), so
+    /// the sidebar can browse the real folder tree instead of only folders
+    /// that happen to contain audio files.
+    #[serde(default)]
+    pub folder_paths: Vec<String>,
+    /// Subtrees explicitly removed from the library; future scans skip them.
+    #[serde(default)]
+    pub excluded_folders: Vec<String>,
     pub tracks: Vec<Track>,
     pub scanned_at: u64,
 }
@@ -93,6 +101,8 @@ impl Default for LibraryData {
         Self {
             version: 3,
             folders: Vec::new(),
+            folder_paths: Vec::new(),
+            excluded_folders: Vec::new(),
             tracks: Vec::new(),
             scanned_at: 0,
         }

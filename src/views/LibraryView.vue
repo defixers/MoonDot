@@ -50,16 +50,20 @@ const currentPlaylist = computed(() =>
   ui.view.kind === 'playlist' && ui.view.id ? playlists.get(ui.view.id) : undefined,
 )
 
+const canRemoveFolder = computed(
+  () => ui.view.kind === 'folder' && !!ui.view.id && library.isFolderRoot(ui.view.id),
+)
+
 const baseTracks = computed<Track[]>(() => {
   if (ui.view.kind === 'favorites') {
     return library.data.tracks.filter((track) => library.favoriteSet.has(track.id))
   }
   if (ui.view.kind === 'folder' && ui.view.id) {
-    const folder = ui.view.id.toLowerCase()
-    return library.data.tracks.filter((track) => track.folder.toLowerCase() === folder)
+    return library.folderTracksDeep(ui.view.id)
   }
   if (ui.view.kind === 'playlist' && currentPlaylist.value) {
-    return currentPlaylist.value.trackIds
+    return playlists
+      .trackIdsDeep(currentPlaylist.value.id)
       .map((id) => library.trackById(id))
       .filter((track): track is Track => !!track)
   }
@@ -302,7 +306,7 @@ async function addFolder() {
             <RefreshCw :size="15" :class="{ spin: library.scanning }" />
           </button>
           <button
-            v-if="ui.view.kind === 'folder'"
+            v-if="canRemoveFolder"
             class="icon-btn"
             title="移除此文件夹"
             :disabled="library.scanning"
