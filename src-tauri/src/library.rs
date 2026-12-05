@@ -18,10 +18,10 @@ use walkdir::WalkDir;
 
 use crate::cue;
 use crate::models::{
-    CueInfo, LibraryData, LyricsData, ScanProgress, Track, CoverData, AUDIO_EXTENSIONS,
+    CoverData, CueInfo, EditableTags, LibraryData, LyricsData, ScanProgress, TagUpdate, Track,
+    AUDIO_EXTENSIONS,
 };
-
-const CACHE_VERSION: u32 = 2;
+const CACHE_VERSION: u32 = 3;
 const MAX_COVER_BYTES: usize = 8 * 1024 * 1024;
 const UNKNOWN_ARTIST: &str = "未知艺术家";
 const UNKNOWN_ALBUM: &str = "未知专辑";
@@ -288,7 +288,10 @@ fn build_cue_tracks(groups: &[CueGroup]) -> (Vec<Track>, HashSet<String>) {
                     } else {
                         base.track_no
                     },
+                    track_total: base.track_total,
                     disc_no: base.disc_no,
+                    disc_total: base.disc_total,
+                    comment: base.comment.clone(),
                     duration,
                     sample_rate: base.sample_rate,
                     bit_depth: base.bit_depth,
@@ -332,7 +335,10 @@ fn read_track(path: &Path, folder: &str) -> Track {
         genre: None,
         year: None,
         track_no: None,
+        track_total: None,
         disc_no: None,
+        disc_total: None,
+        comment: None,
         duration: 0.0,
         sample_rate: None,
         bit_depth: None,
@@ -400,7 +406,13 @@ fn read_track(path: &Path, folder: &str) -> Track {
             }
             track.year = tag.date().map(|date| date.year as u32);
             track.track_no = tag.track();
+            track.track_total = tag.track_total();
             track.disc_no = tag.disk();
+            track.disc_total = tag.disk_total();
+            track.comment = tag
+                .comment()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty());
         }
     }
 
@@ -722,6 +734,83 @@ pub fn get_lyrics(path: String) -> Result<Option<LyricsData>, String> {
     }
 
     Ok(None)
+}
+
+/// Raw tag values for the tag editor.
+#[tauri::command]
+pub async fn get_editable_tags(
+    state: State<'_, LibraryState>,
+    path: String,
+) -> Result<EditableTags, String> {
+    {
+        let data = state.data.lock().map_err(|_| "曲库缓存被占用".to_string())?;
+        if data
+            .tracks
+            .iter()
+            .any(|track| track.path.eq_ignore_ascii_case(&path) && track.cue.is_some())
+        {
+            return Err("CUE 分轨的标签来自 .cue 文件，暂不支持直接编辑".to_string());
+        }
+    }
+
+    let file = PathBuf::from(path);
+    tauri::async_runtime::spawn_blocking(move || crate::tags::read_editable(&file))
+        .await
+        .map_err(|error| format!("读取标签失败：{error}"))?
+}
+
+/// Preview an image that is about to be embedded as cover art.
+#[tauri::command]
+pub async fn tag_cover_preview(path: String) -> Result<String, String> {
+    let file = PathBuf::from(path);
+    tauri::async_runtime::spawn_blocking(move || crate::tags::image_data_url(&file))
+        .await
+        .map_err(|error| format!("读取封面失败：{error}"))?
+}
+
+/// Write edited metadata back to the audio file and refresh the cached track.
+#[tauri::command]
+pub async fn update_track_tags(
+    state: State<'_, LibraryState>,
+    update: TagUpdate,
+) -> Result<Track, String> {
+    let folder = {
+        let data = state.data.lock().map_err(|_| "曲库缓存被占用".to_string())?;
+        let track = data
+            .tracks
+            .iter()
+            .find(|track| track.path.eq_ignore_ascii_case(&update.path))
+            .ok_or_else(|| "曲目不在当前曲库中".to_string())?;
+        if track.cue.is_some() {
+            return Err("CUE 分轨的标签来自 .cue 文件，暂不支持直接编辑".to_string());
+        }
+        track.folder.clone()
+    };
+
+    let path = PathBuf::from(&update.path);
+    let refreshed = tauri::async_runtime::spawn_blocking(move || {
+        crate::tags::write_tags(&update)?;
+        Ok::<Track, String>(read_track(&path, &folder))
+    })
+    .await
+    .map_err(|error| format!("保存标签失败：{error}"))??;
+
+    {
+        let mut data = state.data.lock().map_err(|_| "曲库缓存被占用".to_string())?;
+        if let Some(track) = data
+            .tracks
+            .iter_mut()
+            .find(|track| track.id == refreshed.id)
+        {
+            *track = refreshed.clone();
+        } else {
+            data.tracks.push(refreshed.clone());
+        }
+        data.version = CACHE_VERSION;
+        save_cache_async(&state, &data);
+    }
+
+    Ok(refreshed)
 }
 
 #[tauri::command]

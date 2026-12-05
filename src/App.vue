@@ -6,6 +6,7 @@ import TitleBar from './components/TitleBar.vue'
 import PlayerBar from './components/PlayerBar.vue'
 import ToastStack from './components/ToastStack.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
+import TagEditor from './components/TagEditor.vue'
 import LibraryView from './views/LibraryView.vue'
 import NowPlayingView from './views/NowPlayingView.vue'
 import SettingsView from './views/SettingsView.vue'
@@ -37,6 +38,7 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 function handleKeydown(event: KeyboardEvent) {
+  if (ui.editingTrack) return
   if (isTyping(event.target)) return
   if (event.altKey || event.metaKey) return
 
@@ -108,4 +110,9 @@ onBeforeUnmount(() => {
   </div>
   <ToastStack />
   <ConfirmDialog />
+  <TagEditor
+    v-if="ui.editingTrack"
+    :track="ui.editingTrack"
+    @close="ui.closeTagEditor()"
+  />
 </template>

@@ -3,8 +3,11 @@ import type {
   AppInfo,
   AudioSnapshot,
   CoverData,
+  EditableTags,
   LibraryData,
   LyricsData,
+  TagUpdate,
+  Track,
 } from '../types'
 
 /**
@@ -43,5 +46,12 @@ export const api = {
   },
   cover: (path: string) => invoke<CoverData | null>('get_cover', { path }),
   lyrics: (path: string) => invoke<LyricsData | null>('get_lyrics', { path }),
+  tags: {
+    read: (path: string) => invoke<EditableTags>('get_editable_tags', { path }),
+    previewCover: (path: string) =>
+      invoke<string>('tag_cover_preview', { path }),
+    save: (update: TagUpdate) =>
+      invoke<Track>('update_track_tags', { update }),
+  },
   appInfo: () => invoke<AppInfo>('app_info'),
 }

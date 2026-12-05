@@ -21,7 +21,7 @@ function readFavorites(): string[] {
 }
 
 function emptyLibrary(): LibraryData {
-  return { version: 1, folders: [], tracks: [], scannedAt: 0 }
+  return { version: 3, folders: [], tracks: [], scannedAt: 0 }
 }
 
 function messageOf(error: unknown): string {
@@ -148,6 +148,16 @@ export const useLibraryStore = defineStore('library', () => {
     return trackMap.value.get(id)
   }
 
+  /** Replace a track after its file tags were edited. */
+  function updateTrack(track: Track) {
+    const index = data.value.tracks.findIndex((item) => item.id === track.id)
+    if (index >= 0) {
+      data.value.tracks[index] = track
+    } else {
+      data.value.tracks.push(track)
+    }
+  }
+
   function folderName(path: string): string {
     return folderLabel(path)
   }
@@ -176,6 +186,7 @@ export const useLibraryStore = defineStore('library', () => {
     toggleFavorite,
     isFavorite,
     trackById,
+    updateTrack,
     folderName,
     folderTrackCount,
   }

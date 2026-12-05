@@ -6,6 +6,7 @@ import {
   LoaderCircle,
   MicVocal,
   Music2,
+  Pencil,
   Play,
 } from 'lucide-vue-next'
 import MoonLogo from '../components/MoonLogo.vue'
@@ -86,6 +87,10 @@ function togglePlay() {
   void player.toggle()
 }
 
+function editCurrent() {
+  if (current.value) ui.editTags(current.value)
+}
+
 function toggleFavorite() {
   if (current.value) library.toggleFavorite(current.value.id)
 }
@@ -156,6 +161,14 @@ watch(
             <button class="btn btn-ghost btn-sm" @click="showPicker = true">
               <ListPlus :size="14" />
               加入歌单
+            </button>
+            <button
+              class="btn btn-ghost btn-sm"
+              :disabled="Boolean(current.cue)"
+              @click="editCurrent"
+            >
+              <Pencil :size="14" />
+              编辑标签
             </button>
             <button class="btn btn-soft btn-sm" @click="togglePlay">
               <LoaderCircle v-if="player.loading" :size="14" class="spin" />

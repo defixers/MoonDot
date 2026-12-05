@@ -59,6 +59,7 @@ src-tauri/
   src/audio.rs         独立音频线程、rodio Player、状态快照、结束事件
   src/ffmpeg.rs        可选 FFmpeg 后端：定位、时长探测、PCM 流式解码
   src/cue.rs           CUE 分轨解析（不拆文件）
+  src/tags.rs          标签读写、封面处理、标签编辑数据
   src/lib.rs           Tauri Builder、插件、状态、命令注册
   capabilities/default.json  权限白名单
   tauri.conf.json      窗口、CSP、打包配置
@@ -77,7 +78,7 @@ licenses/                第三方字体许可证
 5. 每处理 25 首发出 `library:scan-progress` 事件；前端 `library.ts` 监听并更新进度条。
 6. 扫描完成后排序、写缓存、返回完整 `LibraryData`。
 
-缓存文件：`{app_data_dir}/library.json`，当前 `version = 2`（v1 没有 `cue` 字段）。
+缓存文件：`{app_data_dir}/library.json`，当前 `version = 3`（v1 没有 `cue` 字段，v2 没有音轨/碟片总数与注释字段）。
 修改数据结构时**必须**升版本或在 `load` 时做迁移，否则旧缓存会让新字段为 `null`。
 
 ### 播放
@@ -102,6 +103,15 @@ licenses/                第三方字体许可证
    `SegmentSource` 在 `segment` 处结束。FFmpeg 后端在启动参数里直接定位到 `start`，外层同样包
    `SegmentSource`。
 5. 拖动进度是相对当前虚拟曲目的；`SegmentSource::try_seek` 会换算成文件内的绝对位置。
+
+### 标签编辑
+
+1. 前端 `TagEditor.vue` 通过 `get_editable_tags` 读取**原始**标签值（没有的字段返回 `null`，不用展示用回退值覆盖文件）。
+2. 保存时 `update_track_tags` 在 `spawn_blocking` 里调用 `tags::write_tags`，用 lofty 写回原文件；不生成副本。
+3. 写入成功后刷新缓存中的 `Track`，并让前端 `cover` 缓存失效；正在播放的曲目通过 `player.refreshTrack` 更新。
+4. CUE 虚拟曲目不允许编辑（标签属于 `.cue` 和整轨镜像），前端入口置灰，后端也会拒绝。
+5. 国内播放器可能把加密数据写进注释（`163 key(Don't modify):`）；编辑器隐藏这类注释，且用户不清空/修改时保存不会覆盖它。
+6. 封面读取限制 8MB；替换/移除封面会清空所有图片类型，避免旧图片继续被当成封面。
 
 ### 解码回退
 
@@ -152,6 +162,9 @@ licenses/                第三方字体许可证
 | `remove_library_folder` | `folder` | `LibraryData` |
 | `get_cover` | `path` | `CoverData \| null` |
 | `get_lyrics` | `path` | `LyricsData \| null` |
+| `get_editable_tags` | `path` | `EditableTags` |
+| `tag_cover_preview` | `path`（本地图片） | `string`（data URL） |
+| `update_track_tags` | `update`（`TagUpdate`） | `Track` |
 | `app_info` | — | `AppInfo` |
 | `audio_state` | — | `AudioSnapshot` |
 | `audio_load` | `path`, `durationHint`, `start`, `segment` | `AudioSnapshot` |
@@ -196,6 +209,9 @@ licenses/                第三方字体许可证
 12. **CUE 是虚拟曲目**：不要拆文件、不要复制音频。`Track.path` 必须保留原镜像路径，
     `Track.cue.start/end` 是秒；`audio_load` 的 `start`/`segment` 由 `player.ts` 传入，
     不要在前端自己裁剪音频。`.cue` 引用的音频文件不要再次作为普通曲目加入。
+13. **标签编辑写原始值**：`get_editable_tags` 返回的是文件里的真实标签，不要用 `Track` 的展示回退
+    （如“未知艺术家”）作为编辑初值，否则一次保存会把回退文本写进文件。CUE 虚拟曲目禁止编辑；
+    `163 key(Don't modify):` 注释必须保留；移除/替换封面要清空所有图片类型。
 
 ## 常见坑
 
@@ -242,6 +258,7 @@ pnpm tauri dev
 - [ ] 添加含中文路径的文件夹，扫描进度正常，曲目信息与封面正确。
 - [ ] 播放 MP3 / FLAC / M4A / OGG，暂停、拖动、音量、切歌、播完自动下一首。
 - [ ] 含 `.cue` 的专辑只显示分轨曲目（不重复显示整轨），每轨时长正确，切轨位置正确，拖动和收藏正常。
+- [ ] 标签编辑器能读取/保存标题、艺术家、专辑、年份、音轨/碟片、注释、歌词与封面；CUE 曲目入口为只读；保存后列表与正在播放页同步更新。
 - [ ] 收藏、创建歌单、加入歌单、重启应用后数据仍在。
 - [ ] 明 / 暗 / 跟随系统切换正常，重启后保持。
 - [ ] 搜索、排序、空状态、右键菜单、弹窗、Toast 不遮挡播放条。

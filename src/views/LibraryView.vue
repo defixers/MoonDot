@@ -149,7 +149,14 @@ const menuItems = computed<ContextMenuItem[]>(() => {
       action: 'favorite',
       icon: 'heart',
     },
-    { label: '在文件夹中显示', action: 'reveal', icon: 'reveal', divider: true },
+    {
+      label: '编辑标签…',
+      action: 'edit-tags',
+      icon: 'tag',
+      disabled: Boolean(track.cue),
+      divider: true,
+    },
+    { label: '在文件夹中显示', action: 'reveal', icon: 'reveal' },
   ]
   if (ui.view.kind === 'playlist' && ui.view.id) {
     items.push({
@@ -214,6 +221,9 @@ async function onMenuSelect(action: string) {
       break
     case 'favorite':
       library.toggleFavorite(track.id)
+      break
+    case 'edit-tags':
+      ui.editTags(track)
       break
     case 'reveal':
       try {
@@ -569,6 +579,7 @@ h1 {
 .table-head {
   flex: none;
   height: 30px;
+  margin-right: var(--scrollbar-width);
   padding-top: 2px;
   padding-bottom: 4px;
   border-bottom: 1px solid var(--border);

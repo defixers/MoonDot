@@ -3,6 +3,7 @@ mod cue;
 mod ffmpeg;
 mod library;
 mod models;
+mod tags;
 
 use std::fs;
 use tauri::Manager;
@@ -41,6 +42,9 @@ pub fn run() {
             library::remove_library_folder,
             library::get_cover,
             library::get_lyrics,
+            library::get_editable_tags,
+            library::tag_cover_preview,
+            library::update_track_tags,
             library::app_info,
             audio::audio_state,
             audio::audio_load,

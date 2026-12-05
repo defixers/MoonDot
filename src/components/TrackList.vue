@@ -98,7 +98,8 @@ onUnmounted(() => {
 .track-scroll {
   flex: 1;
   min-height: 0;
-  padding: 0 6px 18px;
+  padding: 0 0 18px;
+  scrollbar-gutter: stable;
 }
 
 .track-spacer {

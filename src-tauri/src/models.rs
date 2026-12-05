@@ -50,7 +50,13 @@ pub struct Track {
     #[serde(default)]
     pub track_no: Option<u32>,
     #[serde(default)]
+    pub track_total: Option<u32>,
+    #[serde(default)]
     pub disc_no: Option<u32>,
+    #[serde(default)]
+    pub disc_total: Option<u32>,
+    #[serde(default)]
+    pub comment: Option<String>,
     /// Seconds.
     pub duration: f64,
     #[serde(default)]
@@ -85,13 +91,69 @@ pub struct LibraryData {
 impl Default for LibraryData {
     fn default() -> Self {
         Self {
-            version: 2,
+            version: 3,
             folders: Vec::new(),
             tracks: Vec::new(),
             scanned_at: 0,
         }
     }
 }
+
+/// Raw, user-editable tag values for the tag editor.
+///
+/// These are deliberately not the display values used by [`Track`]: a missing
+/// artist must stay empty in the form instead of being written back as the
+/// UI fallback “未知艺术家”.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditableTags {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub genre: Option<String>,
+    pub comment: Option<String>,
+    pub lyrics: Option<String>,
+    pub year: Option<u32>,
+    pub track_no: Option<u32>,
+    pub track_total: Option<u32>,
+    pub disc_no: Option<u32>,
+    pub disc_total: Option<u32>,
+    pub has_embedded_cover: bool,
+    /// False when the container has no writable tag type, or the file is read-only.
+    pub can_write: bool,
+    /// Human-readable container/tag type, e.g. `Id3v2`.
+    pub tag_type: String,
+}
+
+/// Values sent from the tag editor. Empty strings mean “remove this field”.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagUpdate {
+    pub path: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub album_artist: String,
+    pub genre: String,
+    pub comment: String,
+    pub lyrics: String,
+    pub year: Option<u32>,
+    pub track_no: Option<u32>,
+    pub track_total: Option<u32>,
+    pub disc_no: Option<u32>,
+    pub disc_total: Option<u32>,
+    pub cover: CoverUpdate,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "action", rename_all = "camelCase")]
+pub enum CoverUpdate {
+    Keep,
+    Clear,
+    Set { path: String },
+}
+
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

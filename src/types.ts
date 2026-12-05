@@ -17,7 +17,10 @@ export interface Track {
   genre?: string | null
   year?: number | null
   trackNo?: number | null
+  trackTotal?: number | null
   discNo?: number | null
+  discTotal?: number | null
+  comment?: string | null
   duration: number
   sampleRate?: number | null
   bitDepth?: number | null
@@ -70,6 +73,46 @@ export interface AppInfo {
   version: string
   author: string
   license: string
+}
+
+export interface EditableTags {
+  title: string | null
+  artist: string | null
+  album: string | null
+  albumArtist: string | null
+  genre: string | null
+  comment: string | null
+  lyrics: string | null
+  year: number | null
+  trackNo: number | null
+  trackTotal: number | null
+  discNo: number | null
+  discTotal: number | null
+  hasEmbeddedCover: boolean
+  canWrite: boolean
+  tagType: string
+}
+
+export type CoverUpdate =
+  | { action: 'keep' }
+  | { action: 'clear' }
+  | { action: 'set'; path: string }
+
+export interface TagUpdate {
+  path: string
+  title: string
+  artist: string
+  album: string
+  albumArtist: string
+  genre: string
+  comment: string
+  lyrics: string
+  year: number | null
+  trackNo: number | null
+  trackTotal: number | null
+  discNo: number | null
+  discTotal: number | null
+  cover: CoverUpdate
 }
 
 export type ThemeMode = 'system' | 'light' | 'dark'

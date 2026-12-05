@@ -5,6 +5,7 @@ import type {
   ThemeMode,
   Toast,
   ToastKind,
+  Track,
   View,
 } from '../types'
 import { clamp } from '../lib/format'
@@ -163,6 +164,21 @@ export const useUiStore = defineStore('ui', () => {
     confirmState.value = null
   }
 
+  // ---------- tag editor ----------
+  const editingTrack = ref<Track | null>(null)
+
+  function editTags(track: Track) {
+    if (track.cue) {
+      toast('CUE 分轨的标签来自 .cue 文件，暂不支持直接编辑', 'info', 4000)
+      return
+    }
+    editingTrack.value = track
+  }
+
+  function closeTagEditor() {
+    editingTrack.value = null
+  }
+
   watch(
     [themeMode, volume, muted],
     () => {
@@ -194,6 +210,7 @@ export const useUiStore = defineStore('ui', () => {
     search,
     toasts,
     confirmState,
+    editingTrack,
     initTheme,
     setTheme,
     toggleTheme,
@@ -207,5 +224,7 @@ export const useUiStore = defineStore('ui', () => {
     dismissToast,
     confirm,
     resolveConfirm,
+    editTags,
+    closeTagEditor,
   }
 })

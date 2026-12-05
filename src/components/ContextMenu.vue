@@ -28,6 +28,7 @@ const iconMap: Record<string, Component> = {
   reveal: FolderOpen,
   remove: Trash2,
   rename: Pencil,
+  tag: Pencil,
 }
 
 const menuWidth = 210
@@ -35,7 +36,7 @@ const position = ref({ left: props.x, top: props.y })
 const menuEl = ref<HTMLElement | null>(null)
 
 const estimatedHeight = computed(
-  () => props.items.reduce((height, item) => height + (item.divider ? 9 : 34), 8),
+  () => props.items.reduce((height, item) => height + (item.divider ? 43 : 34), 8),
 )
 
 function close() {
@@ -105,7 +106,6 @@ onUnmounted(() => {
         <template v-for="(item, index) in items" :key="`${item.action}-${index}`">
           <div v-if="item.divider" class="menu-divider" role="separator" />
           <button
-            v-else
             class="menu-item"
             :class="{ 'is-danger': item.danger }"
             :disabled="item.disabled"

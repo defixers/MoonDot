@@ -369,6 +369,17 @@ export const usePlayerStore = defineStore('player', () => {
     return track.title || '未知曲目'
   }
 
+  /** Keep the queue and now-playing view in sync after a tag edit. */
+  function refreshTrack(track: Track) {
+    queue.value = queue.value.map((item) =>
+      item.id === track.id ? track : item,
+    )
+    if (current.value?.id === track.id) {
+      lyricsCache.delete(track.path)
+      void loadLyrics(track)
+    }
+  }
+
   return {
     queue,
     index,
@@ -400,5 +411,6 @@ export const usePlayerStore = defineStore('player', () => {
     toggleRepeat,
     toggleShuffle,
     titleFor,
+    refreshTrack,
   }
 })
