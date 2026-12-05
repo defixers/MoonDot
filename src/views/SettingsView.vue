@@ -189,7 +189,7 @@ async function removeFolder(folder: string) {
                 <span class="folder-name">{{ library.folderName(folder) }}</span>
                 <span class="folder-path text-ellipsis" :title="folder">{{ folder }}</span>
               </span>
-              <span class="folder-count">{{ library.folderTrackCount(folder) }} 首</span>
+              <span class="folder-count">{{ library.folderTrackCountDeep(folder) }} 首</span>
               <button
                 class="icon-btn folder-remove"
                 title="移除文件夹"

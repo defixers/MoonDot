@@ -5,6 +5,15 @@
   "description": "MoonDot 月句 · 轻盈、安静的本地音乐播放器",
   "author": "归尘回梦",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/defixers/MoonDot.git"
+  },
+  "homepage": "https://github.com/defixers/MoonDot#readme",
+  "bugs": {
+    "url": "https://github.com/defixers/MoonDot/issues"
+  },
+  "packageManager": "pnpm@12.10.1",
   "type": "module",
   "scripts": {
     "dev": "vite",

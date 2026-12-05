@@ -9,10 +9,16 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/defixers/MoonDot/releases"><img alt="Release" src="https://img.shields.io/github/v/release/defixers/MoonDot?include_prereleases&style=flat-square&color=2f9e82" /></a>
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%2F%2011-2f9e82?style=flat-square" />
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-2f9e82?style=flat-square" />
   <img alt="Vue 3" src="https://img.shields.io/badge/Vue-3-2f9e82?style=flat-square" />
-  <img alt="MIT License" src="https://img.shields.io/badge/License-MIT-2f9e82?style=flat-square" />
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-2f9e82?style=flat-square" /></a>
+  <a href="https://github.com/defixers/MoonDot/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/defixers/MoonDot/actions/workflows/ci.yml/badge.svg" /></a>
+</p>
+
+<p align="center">
+  <b>首个公开测试版 v0.1.0</b> · Windows 10 / 11 x64
 </p>
 
 ---
@@ -28,7 +34,8 @@ MoonDot（中文名「月句」）是一个面向 Windows 10 / 11 的个人本�
 ## 功能
 
 - **本地曲库**：添加一个或多个音乐文件夹，自动递归扫描并读取标题、艺术家、专辑、年份、音质等信息。
-- **CUE 分轨**：自动识别同目录的 `.cue`，把整轨镜像拆成独立可播放曲目；支持多文件、`INDEX 00` 预间隙、UTF-8 / GBK / UTF-16 编码，列表与播放状态都按虚拟曲目处理。
+- **真实文件夹树**：侧栏按磁盘目录展示可展开的文件夹，空文件夹也会保留；支持按文件夹浏览和整棵子树随机。
+- **CUE 分轨**：自动识别同目录的 `.cue`，把整轨镜像展开成独立可播放曲目；支持多文件、`INDEX 00` 预间隙、UTF-8 / GBK / UTF-16 编码，列表与播放状态都按虚拟曲目处理。
 - **标签编辑**：右键曲目或正在播放页打开编辑器，修改标题、艺术家、专辑、专辑艺术家、流派、年份、音轨/碟片序号、注释、内嵌歌词与封面；直接写入音频文件。CUE 虚拟曲目只读，避免误改整轨镜像。
 - **广泛格式**：MP3、FLAC、WAV、OGG、Opus、M4A/AAC、ALAC、AIFF、PCM、ADPCM 等由 Symphonia 解码；安装 FFmpeg 后还可播放 WMA、APE、WavPack、DSD 等格式。
 - **播放控制**：播放 / 暂停、上一首 / 下一首、进度拖动、音量、静音、随机播放、单曲循环 / 列表循环。
@@ -41,14 +48,8 @@ MoonDot（中文名「月句」）是一个面向 Windows 10 / 11 的个人本�
 - **主题色与界面密度**：内置 6 组主题色，也可用取色器自定义；紧凑 / 标准 / 宽松三档界面密度，行高与页面留白一起调整，设置即时生效并持久化。
 - **无边框界面**：自绘标题栏与窗口按钮，干净利落。
 - **快捷操作**：空格播放暂停、方向键快进快退、`M` 静音、`Ctrl + F` 搜索。
-- **键盘可达**：所有主要操作都可以用鼠标完成，搜索框支持 `Esc` 清空。
 
 ## 界面
-
-- 左侧：品牌、全部音乐、收藏、多层歌单树、可展开的文件夹树、主题切换与设置。
-- 中间：曲库列表，按标题 / 艺术家 / 专辑 / 时长 / 添加时间排序，支持即时搜索。
-- 底部：常驻播放条，封面、歌曲信息、播放控制、进度与音量。
-- 正在播放：全屏沉浸式封面 + 同步歌词。
 
 | 亮色曲库 | 暗色曲库 |
 | --- | --- |
@@ -58,16 +59,23 @@ MoonDot（中文名「月句」）是一个面向 Windows 10 / 11 的个人本�
 | --- | --- |
 | ![正在播放](docs/screenshots/now-playing-light.png) | ![设置](docs/screenshots/settings-light.png) |
 
-| CUE 分轨 |
-| --- |
-| ![CUE 分轨](docs/screenshots/cue-library.png) |
+## 下载与安装
 
-## 直接使用
+首个公开测试版：**[v0.1.0 Release](https://github.com/defixers/MoonDot/releases/tag/v0.1.0)**
 
-构建完成的 Windows x64 版本位于本地 `release/` 目录（该目录通常不提交到 Git）：
+| 方式 | 文件 | 说明 |
+| --- | --- | --- |
+| 安装包 | [MoonDot_0.1.0_x64-setup.exe](https://github.com/defixers/MoonDot/releases/download/v0.1.0/MoonDot_0.1.0_x64-setup.exe) | NSIS，默认安装到当前用户，无需管理员权限 |
+| 便携版 | [MoonDot_0.1.0_x64_portable.zip](https://github.com/defixers/MoonDot/releases/download/v0.1.0/MoonDot_0.1.0_x64_portable.zip) | 解压后双击 `MoonDot.exe`，不写入安装目录 |
 
-- `MoonDot_0.1.0_x64-setup.exe`：NSIS 安装包，默认安装到当前用户，无需管理员权限。
-- `MoonDot_0.1.0_x64_portable.zip`：便携版，解压后双击 `MoonDot.exe`。
+系统要求：Windows 10 / 11 x64、WebView2 Runtime（Windows 11 自带；Windows 10 通常已随 Edge 安装）。
+
+### 首个测试版须知
+
+- 这是测试版本，**编辑标签前请先备份音乐文件**。标签编辑会直接写回原文件，不生成副本。
+- 安装包尚未进行代码签名。Windows SmartScreen 可能提示「未知发布者」，可选择「更多信息 → 仍要运行」。
+- 目前只提供 Windows x64。应用完全离线，不包含自动更新、账号或统计。
+- 遇到问题请带上系统版本、音频格式和复现步骤，到 [Issues](https://github.com/defixers/MoonDot/issues) 反馈。
 
 ## 技术栈
 
@@ -87,9 +95,9 @@ MoonDot（中文名「月句」）是一个面向 Windows 10 / 11 的个人本�
 ### 环境要求
 
 - Windows 10 / 11
-- [Node.js](https://nodejs.org/) 20+ 与 [pnpm](https://pnpm.io/)
+- [Node.js](https://nodejs.org/) 20+ 与 [pnpm](https://pnpm.io/) 12+（仓库在 `package.json` 的 `packageManager` 中锁定版本，建议用 Corepack 启用）
 - [Rust](https://www.rust-lang.org/tools/install)（MSVC 工具链）与 Visual Studio Build Tools
-- WebView2 Runtime（Windows 11 自带；Windows 10 通常已随 Edge 安装）
+- WebView2 Runtime
 
 > 在 PowerShell 中如果提示「禁止运行脚本」，请把命令里的 `pnpm` 换成 `pnpm.cmd`，或直接使用 cmd。
 
@@ -100,19 +108,19 @@ pnpm install
 pnpm tauri dev
 ```
 
+`pnpm tauri dev` 会自动通过 `scripts/dev-prepare.mjs` 修复 Windows 调试 exe 的完整性标签。如果只想在浏览器里查看界面，可运行 `pnpm dev`（此时没有 Tauri API，曲库/播放会走空状态）。
+
 ### 构建安装包
 
 ```bash
 pnpm tauri build
 ```
 
-产物位于 `src-tauri/target/release/bundle/nsis/MoonDot_0.1.0_x64-setup.exe`。Windows 安装包使用 NSIS，默认安装到当前用户，无需管理员权限。
+产物位于 `src-tauri/target/release/bundle/nsis/MoonDot_0.1.0_x64-setup.exe`，默认安装到当前用户，无需管理员权限。
 
 > 首次构建安装包时，Tauri 会从 GitHub 下载 NSIS 插件；网络受限时可先手动准备 `%LOCALAPPDATA%\tauri\NSIS`，或设置 `NSIS_PATH`。
 
 ### 便携版
-
-不需要安装包时，可以只构建可执行文件：
 
 ```bash
 pnpm tauri build --no-bundle
@@ -125,6 +133,7 @@ pnpm tauri build --no-bundle
 | 命令 | 作用 |
 | --- | --- |
 | `pnpm dev` | 只启动 Vite 前端（浏览器调试 UI，不含 Tauri API） |
+| `pnpm dev:prepare` | 修复 Windows 调试 exe 的完整性标签 |
 | `pnpm build` | TypeScript 类型检查 + 前端生产构建 |
 | `pnpm tauri dev` | 启动完整的桌面应用（热更新） |
 | `pnpm tauri build` | 构建 release 安装包 |
@@ -148,18 +157,18 @@ MoonDot 优先使用内置的 Symphonia 解码器；遇到它不支持的格式�
 ```text
 MoonDot/
 ├─ src/                        # Vue 前端
-│  ├─ components/              # 界面组件（标题栏、侧栏、列表、播放条、弹窗…）
+│  ├─ components/              # 界面组件（标题栏、侧栏、歌单树、列表、播放条、弹窗…）
 │  ├─ views/                   # 页面级视图（曲库、正在播放、设置）
 │  ├─ stores/                  # Pinia：ui / library / player / playlists
 │  ├─ lib/                     # 类型化 IPC、格式化、歌词解析、封面加载
-│  ├─ styles/                  # 设计令牌（明暗主题）与基础样式
+│  ├─ styles/                  # 设计令牌（明暗主题、密度、主题色）与基础样式
 │  ├─ types.ts                 # 与 Rust 对齐的数据结构
 │  ├─ App.vue                  # 应用外壳与全局快捷键
 │  └─ main.ts                  # 入口
 ├─ src-tauri/                  # Rust 后端
 │  ├─ src/
 │  │  ├─ models.rs             # 数据结构与音频扩展名表
-│  │  ├─ library.rs            # 曲库扫描、缓存、封面、歌词
+│  │  ├─ library.rs            # 曲库扫描、缓存、封面、歌词、文件夹
 │  │  ├─ audio.rs              # 独立音频线程与播放器状态
 │  │  ├─ ffmpeg.rs             # 可选 FFmpeg 流式解码后端
 │  │  ├─ cue.rs                # CUE 分轨解析
@@ -169,10 +178,15 @@ MoonDot/
 │  ├─ capabilities/            # Tauri 权限
 │  ├─ icons/                   # 应用图标
 │  └─ tauri.conf.json          # 窗口、构建、打包配置
+├─ .github/workflows/          # CI 与 tag 发布工作流
+├─ .dsh/skills/moondot-dev/    # 给 AI 协作者用的项目 Skill
 ├─ scripts/generate_icon.py    # 重新生成应用图标（Pillow）
 ├─ scripts/dev-prepare.mjs     # Windows 开发启动前修复调试 exe 的完整性标签
 ├─ licenses/                   # 第三方字体许可证
 ├─ docs/screenshots/           # README 界面预览图
+├─ docs/RELEASING.md           # 发布流程
+├─ docs/PORTABLE-README.txt    # 便携版压缩包内的说明
+├─ CHANGELOG.md                # 版本记录
 ├─ CLAUDE.md                   # 面向 AI 协作者的项目说明
 ├─ LICENSE                     # MIT
 └─ README.md
@@ -180,24 +194,24 @@ MoonDot/
 
 ## 设计
 
-- **颜色**：以玉石绿为点缀，明暗两套主题共享同一组语义化 CSS 变量。
+- **颜色**：以玉石绿为点缀，6 组预设主题色 + 任意自定义色；明暗两套主题共享同一组语义化 CSS 变量。
 - **字体**：全界面使用 Noto Sans SC Variable（SIL OFL 1.1），随应用打包，不请求在线字体。
-- **布局**：232px 侧栏 + 弹性主区域 + 86px 播放条。
+- **布局**：默认 232px 侧栏 + 弹性主区域 + 86px 播放条，支持紧凑 / 标准 / 宽松三档密度。
 - **动效**：克制的淡入、位移与悬停反馈，尊重系统的减少动态效果偏好。
 - **性能**：曲库列表虚拟滚动；扫描在 Rust 侧并行执行；音频解码不阻塞 UI 线程。
 
-## 字体
-
-界面文字统一使用 **Noto Sans SC Variable**，通过 `@fontsource-variable/noto-sans-sc` 本地打包，按 Unicode 分片按需加载，不会请求任何在线字体服务。
-
-字体采用 [SIL Open Font License 1.1](licenses/NotoSansSC-OFL.txt)，版权归 Google Inc. 所有。
-
 ## 数据与隐私
 
-- 曲库索引保存在系统应用数据目录下的 `library.json`，只包含文件路径与元数据。
+- 曲库索引保存在 `%APPDATA%\com.moondot.player\library.json`，只包含文件路径与元数据。
 - 收藏、歌单、主题色、界面密度、音量保存在 WebView 的 `localStorage`。
 - 应用不包含任何网络请求、统计或账号系统。
 - 删除文件夹只会从索引中移除，不会删除磁盘上的音乐文件。
+
+## 发布与贡献
+
+发布流程见 [docs/RELEASING.md](docs/RELEASING.md)。推送 `v*` tag 会触发 GitHub Actions 构建 NSIS 安装包并创建草稿 Release。
+
+开发约定、架构不变量和验证清单见 [CLAUDE.md](CLAUDE.md)；AI 协作者可以直接加载 [`.dsh/skills/moondot-dev/SKILL.md`](.dsh/skills/moondot-dev/SKILL.md)。
 
 ## 路线图
 
@@ -206,6 +220,8 @@ MoonDot/
 - [x] 更丰富的标签编辑能力
 - [x] 自定义主题色与界面密度
 - [x] 全局媒体键与系统媒体控制中心（SMTC）
+- [x] 多层歌单与真实文件夹树、按层随机
+- [ ] 批量标签编辑
 
 欢迎在 Issue 里提出你希望优先做的功能。
 

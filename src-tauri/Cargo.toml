@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "MoonDot (月句) — a light, quiet local music player"
 authors = ["归尘回梦"]
 license = "MIT"
+repository = "https://github.com/defixers/MoonDot"
+homepage = "https://github.com/defixers/MoonDot"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

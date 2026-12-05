@@ -1,0 +1,87 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build (for example v0.1.0). Must already exist."
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build Windows release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build NSIS installer and draft release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ inputs.tag || github.ref_name }}
+          releaseName: "MoonDot v__VERSION__"
+          releaseBody: |
+            MoonDot v__VERSION__（公开测试版）。安装包未签名，SmartScreen 提示时请选择「更多信息 → 仍要运行」。
+            标签编辑会直接写回音乐文件，操作前请先备份。
+
+            完整变更见：[CHANGELOG.md](https://github.com/defixers/MoonDot/blob/main/CHANGELOG.md)
+            问题反馈：[Issues](https://github.com/defixers/MoonDot/issues)
+          releaseDraft: true
+          prerelease: true
+          args: --bundles nsis
+
+      - name: Create portable zip
+        shell: pwsh
+        run: |
+          $version = node -p "require('./package.json').version"
+          $dir = "MoonDot_${version}_x64_portable"
+          New-Item -ItemType Directory -Path $dir -Force | Out-Null
+          Copy-Item "src-tauri/target/release/moondot.exe" "$dir/MoonDot.exe"
+          Copy-Item "LICENSE" "$dir/LICENSE"
+          Copy-Item "docs/PORTABLE-README.txt" "$dir/README.txt"
+          New-Item -ItemType Directory -Path "$dir/licenses" -Force | Out-Null
+          Copy-Item "licenses/*" "$dir/licenses" -Recurse -Force
+          Compress-Archive -Path $dir -DestinationPath "$dir.zip" -CompressionLevel Optimal
+          echo "PORTABLE_ZIP=$dir.zip" >> $env:GITHUB_ENV
+
+      - name: Upload portable zip to draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ inputs.tag || github.ref_name }}" $env:PORTABLE_ZIP --clobber
