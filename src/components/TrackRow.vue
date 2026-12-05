@@ -69,6 +69,7 @@ function onContextMenu(event: MouseEvent) {
 
     <div class="format-cell track-col-format">
       <span class="format-text">{{ format }}</span>
+      <span v-if="track.cue" class="cue-tag" title="CUE 分轨">CUE</span>
       <span v-if="track.lossless" class="lossless-dot" title="无损音源" />
     </div>
 
@@ -270,6 +271,16 @@ function onContextMenu(event: MouseEvent) {
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cue-tag {
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 9px;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
 }
 
 .duration-cell {

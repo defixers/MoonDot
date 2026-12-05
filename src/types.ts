@@ -1,5 +1,11 @@
 /** Shapes mirrored from the Rust backend (`src-tauri/src/models.rs`). */
 
+export interface CueInfo {
+  cuePath: string
+  start: number
+  end: number
+}
+
 export interface Track {
   id: string
   path: string
@@ -21,6 +27,7 @@ export interface Track {
   lossless: boolean
   size: number
   modified: number
+  cue?: CueInfo | null
 }
 
 export interface LibraryData {

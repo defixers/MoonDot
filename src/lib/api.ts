@@ -23,8 +23,18 @@ export const api = {
   },
   audio: {
     state: () => invoke<AudioSnapshot>('audio_state'),
-    load: (path: string, durationHint: number | null) =>
-      invoke<AudioSnapshot>('audio_load', { path, durationHint }),
+    load: (
+      path: string,
+      durationHint: number | null,
+      start?: number,
+      segment?: number | null,
+    ) =>
+      invoke<AudioSnapshot>('audio_load', {
+        path,
+        durationHint,
+        start: start ?? 0,
+        segment: segment ?? null,
+      }),
     play: () => invoke<void>('audio_play'),
     pause: () => invoke<void>('audio_pause'),
     seek: (position: number) => invoke<void>('audio_seek', { position }),

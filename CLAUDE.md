@@ -58,6 +58,7 @@ src-tauri/
   src/library.rs       扫描、缓存、封面、歌词、文件夹管理
   src/audio.rs         独立音频线程、rodio Player、状态快照、结束事件
   src/ffmpeg.rs        可选 FFmpeg 后端：定位、时长探测、PCM 流式解码
+  src/cue.rs           CUE 分轨解析（不拆文件）
   src/lib.rs           Tauri Builder、插件、状态、命令注册
   capabilities/default.json  权限白名单
   tauri.conf.json      窗口、CSP、打包配置
@@ -72,20 +73,35 @@ licenses/                第三方字体许可证
 1. 前端 `library.addFolder()` 调 `tauri-plugin-dialog` 选目录。
 2. `invoke('add_library_folder', { folder })` → `library.rs` 规范化路径、写入 `LibraryData.folders`。
 3. `walkdir` 枚举音频文件，`rayon` 并行解析 `lofty` 元数据。
-4. 每处理 25 首发出 `library:scan-progress` 事件；前端 `library.ts` 监听并更新进度条。
-5. 扫描完成后排序、写缓存、返回完整 `LibraryData`。
+4. 同时扫描 `.cue`：解析后把整轨镜像展开成虚拟曲目，原音频文件不再作为整轨重复加入。
+5. 每处理 25 首发出 `library:scan-progress` 事件；前端 `library.ts` 监听并更新进度条。
+6. 扫描完成后排序、写缓存、返回完整 `LibraryData`。
 
-缓存文件：`{app_data_dir}/library.json`，当前 `version = 1`。
+缓存文件：`{app_data_dir}/library.json`，当前 `version = 2`（v1 没有 `cue` 字段）。
 修改数据结构时**必须**升版本或在 `load` 时做迁移，否则旧缓存会让新字段为 `null`。
 
 ### 播放
 
 1. `player.playTracks()` 设定队列并选中索引。
-2. `player.ts` → `invoke('audio_load', { path, durationHint })`。
+2. `player.ts` → `invoke('audio_load', { path, durationHint, start, segment })`；普通曲目 `start = 0`。
 3. `audio.rs` 的专用线程接收命令，用 `rodio::Decoder` 打开文件，挂到常驻 `Player` 上。
 4. 前端每 250ms 调 `audio_state` 拉取位置；后端每 100ms 更新快照。
 5. 播放自然结束时后端发 `audio:ended` 一次，前端处理循环 / 下一首。
 6. 切歌通过递增 `loadToken` 丢弃过期返回，避免快速点击导致状态错乱。
+
+### CUE 分轨
+
+`src-tauri/src/cue.rs` 只解析、不拆文件：
+
+1. `library.rs` 扫描到 `.cue` 后用 `decode_text` 读文本（兼容 GBK / UTF-16 / BOM），
+   以 CUE 所在目录解析 `FILE` 相对路径。
+2. `build_cue_tracks()` 按音频文件分组，相邻 `INDEX 01` 之间即为一轨；最后一轨到文件末尾。
+   虚拟曲目 id 为 `<音频路径>#cue=<start>`，收藏 / 歌单因此可以稳定区分同一镜像里的不同轨。
+3. 每个虚拟曲目带 `cue: { cuePath, start, end }`，`duration = end - start`；原音频文件从普通扫描结果里剔除。
+4. 播放时 `audio_load` 传入 `start` 与 `segment`；`open_source()` 先 `try_seek(start)`，再用
+   `SegmentSource` 在 `segment` 处结束。FFmpeg 后端在启动参数里直接定位到 `start`，外层同样包
+   `SegmentSource`。
+5. 拖动进度是相对当前虚拟曲目的；`SegmentSource::try_seek` 会换算成文件内的绝对位置。
 
 ### 解码回退
 
@@ -138,7 +154,7 @@ licenses/                第三方字体许可证
 | `get_lyrics` | `path` | `LyricsData \| null` |
 | `app_info` | — | `AppInfo` |
 | `audio_state` | — | `AudioSnapshot` |
-| `audio_load` | `path`, `durationHint` | `AudioSnapshot` |
+| `audio_load` | `path`, `durationHint`, `start`, `segment` | `AudioSnapshot` |
 | `audio_play` / `audio_pause` / `audio_stop` | — | `void` |
 | `audio_seek` | `position`（秒） | `void` |
 | `audio_set_volume` | `volume`（0–1） | `void` |
@@ -177,6 +193,9 @@ licenses/                第三方字体许可证
 11. **FFmpeg 必须是可选的**：不要把它加进 Cargo 依赖或安装包。找不到时只影响额外格式，
     核心格式必须继续由 Symphonia 播放。播放用的 FFmpeg 进程只能由 `audio.rs` 的音频线程创建和回收；
     `probe_duration()` 只做短期元数据探测，可以在扫描线程运行。
+12. **CUE 是虚拟曲目**：不要拆文件、不要复制音频。`Track.path` 必须保留原镜像路径，
+    `Track.cue.start/end` 是秒；`audio_load` 的 `start`/`segment` 由 `player.ts` 传入，
+    不要在前端自己裁剪音频。`.cue` 引用的音频文件不要再次作为普通曲目加入。
 
 ## 常见坑
 
@@ -186,6 +205,8 @@ licenses/                第三方字体许可证
 - **lofty 没有 `year()`**：用 `tag.date().map(|d| d.year as u32)`，`Timestamp.year` 是公开字段。
 - **`rodio::Player` 的 `empty()`** 表示队列空，不是「暂停」；暂停用 `is_paused()`。
 - **扫描结果必须去重**：同一首歌可能通过父 / 子文件夹被加入两次，`library.rs` 用规范化路径去重。
+- **CUE 编码**：`.cue` 可能是 GBK / UTF-16 / 带 BOM；统一走 `decode_text`，解析器也会剥离开头的 BOM。
+- **CUE 时长**：不要用整轨时长当虚拟曲目时长；`build_cue_tracks()` 用下一轨 `start` 或文件末尾计算 `end`，音频层再用 `SegmentSource` 截断。
 - **歌词编码**：`.lrc` 可能是 GBK / UTF-16，`decode_text` 已处理；新增读取路径时复用它。
 - **封面体积**：内嵌封面可能很大，后端限制 8MB；不要在前端把原图反复解码。
 - **窗口按钮**：无边框窗口需要 `core:window:allow-*` 权限；新增最小化 / 最大化相关调用先看 capabilities。
@@ -220,6 +241,7 @@ pnpm tauri dev
 - [ ] 冷启动能看到窗口（无白屏、无主题闪烁），关闭 / 最小化 / 最大化正常。
 - [ ] 添加含中文路径的文件夹，扫描进度正常，曲目信息与封面正确。
 - [ ] 播放 MP3 / FLAC / M4A / OGG，暂停、拖动、音量、切歌、播完自动下一首。
+- [ ] 含 `.cue` 的专辑只显示分轨曲目（不重复显示整轨），每轨时长正确，切轨位置正确，拖动和收藏正常。
 - [ ] 收藏、创建歌单、加入歌单、重启应用后数据仍在。
 - [ ] 明 / 暗 / 跟随系统切换正常，重启后保持。
 - [ ] 搜索、排序、空状态、右键菜单、弹窗、Toast 不遮挡播放条。

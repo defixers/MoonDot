@@ -1,5 +1,6 @@
 //! Library scanning, metadata extraction and the on-disk library cache.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -15,11 +16,12 @@ use serde_json;
 use tauri::{AppHandle, Emitter, State};
 use walkdir::WalkDir;
 
+use crate::cue;
 use crate::models::{
-    LibraryData, LyricsData, ScanProgress, Track, CoverData, AUDIO_EXTENSIONS,
+    CueInfo, LibraryData, LyricsData, ScanProgress, Track, CoverData, AUDIO_EXTENSIONS,
 };
 
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 const MAX_COVER_BYTES: usize = 8 * 1024 * 1024;
 const UNKNOWN_ARTIST: &str = "未知艺术家";
 const UNKNOWN_ALBUM: &str = "未知专辑";
@@ -141,6 +143,175 @@ fn discover_files(folders: &[String]) -> Vec<(PathBuf, String)> {
     files
 }
 
+fn discover_cue_files(folders: &[String]) -> Vec<(PathBuf, String)> {
+    let mut files: Vec<(PathBuf, String)> = Vec::new();
+    let mut seen = HashSet::new();
+    for folder in folders {
+        let root = Path::new(folder);
+        if !root.is_dir() {
+            continue;
+        }
+        for entry in WalkDir::new(root)
+            .follow_links(false)
+            .into_iter()
+            .filter_map(Result::ok)
+        {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let path = entry.path();
+            if extension(path).as_deref() != Some("cue") {
+                continue;
+            }
+            let key = path.to_string_lossy().to_lowercase();
+            if seen.insert(key) {
+                files.push((path.to_path_buf(), folder.clone()));
+            }
+        }
+    }
+    files.sort_by(|a, b| {
+        a.0.to_string_lossy()
+            .to_lowercase()
+            .cmp(&b.0.to_string_lossy().to_lowercase())
+    });
+    files
+}
+
+struct CueGroup {
+    cue_path: PathBuf,
+    folder: String,
+    sheet: cue::CueSheet,
+}
+
+fn parse_cue_files(files: &[(PathBuf, String)]) -> Vec<CueGroup> {
+    files
+        .iter()
+        .filter_map(|(path, folder)| {
+            let bytes = fs::read(path).ok()?;
+            let text = decode_text(&bytes);
+            let cue_dir = path.parent().unwrap_or_else(|| Path::new("."));
+            let sheet = cue::parse(&text, cue_dir).ok()?;
+            Some(CueGroup {
+                cue_path: path.clone(),
+                folder: folder.clone(),
+                sheet,
+            })
+        })
+        .collect()
+}
+
+/// Turn parsed CUE sheets into virtual tracks and return the audio paths they
+/// consume, so the plain file scan does not add duplicate whole-album rows.
+fn build_cue_tracks(groups: &[CueGroup]) -> (Vec<Track>, HashSet<String>) {
+    let mut cache: HashMap<String, Track> = HashMap::new();
+    let mut tracks = Vec::new();
+    let mut referenced = HashSet::new();
+
+    for group in groups {
+        let cue_path = group.cue_path.to_string_lossy().to_string();
+        let mut by_file: HashMap<PathBuf, Vec<&cue::CueEntry>> = HashMap::new();
+        for entry in &group.sheet.entries {
+            by_file.entry(entry.audio_path.clone()).or_default().push(entry);
+        }
+
+        for (audio_path, mut entries) in by_file {
+            if !audio_path.is_file() {
+                continue;
+            }
+            entries.sort_by(|a, b| {
+                a.start
+                    .partial_cmp(&b.start)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+
+            let key = audio_path.to_string_lossy().to_lowercase();
+            let base = cache
+                .entry(key.clone())
+                .or_insert_with(|| read_track(&audio_path, &group.folder));
+            let full_duration = base.duration;
+
+            for (position, entry) in entries.iter().enumerate() {
+                if full_duration > 0.0 && entry.start >= full_duration - 0.01 {
+                    continue;
+                }
+                if position > 0 && (entry.start - entries[position - 1].start).abs() < 0.01 {
+                    continue;
+                }
+
+                let end = entries
+                    .get(position + 1)
+                    .map(|next| next.start)
+                    .filter(|end| *end > entry.start + 0.01)
+                    .unwrap_or(full_duration.max(0.0));
+                let duration = if end > entry.start {
+                    end - entry.start
+                } else {
+                    0.0
+                };
+                let title = if !entry.title.trim().is_empty() {
+                    entry.title.trim().to_string()
+                } else if entries.len() > 1 {
+                    format!("曲目 {:02}", entry.number)
+                } else {
+                    base.title.clone()
+                };
+                let artist = if !entry.performer.trim().is_empty() {
+                    entry.performer.trim().to_string()
+                } else if !group.sheet.performer.trim().is_empty() {
+                    group.sheet.performer.trim().to_string()
+                } else {
+                    base.artist.clone()
+                };
+                let album = if !group.sheet.title.trim().is_empty() {
+                    group.sheet.title.trim().to_string()
+                } else {
+                    base.album.clone()
+                };
+                let album_artist = if !group.sheet.performer.trim().is_empty() {
+                    Some(group.sheet.performer.trim().to_string())
+                } else {
+                    base.album_artist.clone()
+                };
+
+                tracks.push(Track {
+                    id: format!("{}#cue={:.3}", base.path, entry.start),
+                    path: base.path.clone(),
+                    folder: group.folder.clone(),
+                    title,
+                    artist,
+                    album,
+                    album_artist,
+                    genre: group.sheet.genre.clone().or_else(|| base.genre.clone()),
+                    year: group.sheet.year.or(base.year),
+                    track_no: if entry.number > 0 {
+                        Some(entry.number)
+                    } else {
+                        base.track_no
+                    },
+                    disc_no: base.disc_no,
+                    duration,
+                    sample_rate: base.sample_rate,
+                    bit_depth: base.bit_depth,
+                    bitrate: base.bitrate,
+                    channels: base.channels,
+                    format: base.format.clone(),
+                    lossless: base.lossless,
+                    size: base.size,
+                    modified: base.modified,
+                    cue: Some(CueInfo {
+                        cue_path: cue_path.clone(),
+                        start: entry.start,
+                        end,
+                    }),
+                });
+                referenced.insert(key.clone());
+            }
+        }
+    }
+
+    (tracks, referenced)
+}
+
 fn read_track(path: &Path, folder: &str) -> Track {
     let path_string = path.to_string_lossy().to_string();
     let ext = extension(path).unwrap_or_default();
@@ -171,6 +342,7 @@ fn read_track(path: &Path, folder: &str) -> Track {
         lossless: LOSSLESS_EXTENSIONS.contains(&ext.as_str()),
         size: 0,
         modified: 0,
+        cue: None,
     };
 
     if let Ok(meta) = path.metadata() {
@@ -252,7 +424,13 @@ async fn scan_folders(app: &AppHandle, folders: &[String]) -> Result<Vec<Track>,
         return Err("没有可扫描的文件夹，请检查文件夹是否仍然存在".to_string());
     }
 
-    let files = discover_files(&usable);
+    let cue_files = discover_cue_files(&usable);
+    let cue_groups = parse_cue_files(&cue_files);
+    let (cue_tracks, referenced) = build_cue_tracks(&cue_groups);
+    let files: Vec<(PathBuf, String)> = discover_files(&usable)
+        .into_iter()
+        .filter(|(path, _)| !referenced.contains(&path.to_string_lossy().to_lowercase()))
+        .collect();
     let total = files.len();
     let _ = app.emit(
         "library:scan-progress",
@@ -284,6 +462,7 @@ async fn scan_folders(app: &AppHandle, folders: &[String]) -> Result<Vec<Track>,
             track
         })
         .collect();
+    tracks.extend(cue_tracks);
 
     sort_tracks(&mut tracks);
     let _ = app.emit(

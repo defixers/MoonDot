@@ -28,6 +28,7 @@ MoonDot（中文名「月句」）是一个面向 Windows 10 / 11 的个人本�
 ## 功能
 
 - **本地曲库**：添加一个或多个音乐文件夹，自动递归扫描并读取标题、艺术家、专辑、年份、音质等信息。
+- **CUE 分轨**：自动识别同目录的 `.cue`，把整轨镜像拆成独立可播放曲目；支持多文件、`INDEX 00` 预间隙、UTF-8 / GBK / UTF-16 编码，列表与播放状态都按虚拟曲目处理。
 - **广泛格式**：MP3、FLAC、WAV、OGG、Opus、M4A/AAC、ALAC、AIFF、PCM、ADPCM 等由 Symphonia 解码；安装 FFmpeg 后还可播放 WMA、APE、WavPack、DSD 等格式。
 - **播放控制**：播放 / 暂停、上一首 / 下一首、进度拖动、音量、静音、随机播放、单曲循环 / 列表循环。
 - **播放队列**：从任意列表播放会自动续播当前列表，右键支持「下一首播放」。
@@ -53,6 +54,10 @@ MoonDot（中文名「月句」）是一个面向 Windows 10 / 11 的个人本�
 | 正在播放 | 设置 |
 | --- | --- |
 | ![正在播放](docs/screenshots/now-playing-light.png) | ![设置](docs/screenshots/settings-light.png) |
+
+| CUE 分轨 |
+| --- |
+| ![CUE 分轨](docs/screenshots/cue-library.png) |
 
 ## 直接使用
 
@@ -126,6 +131,7 @@ pnpm tauri build --no-bundle
 MoonDot 优先使用内置的 Symphonia 解码器；遇到它不支持的格式时，会自动调用本机的 FFmpeg：
 
 - **内置解码**：MP3、AAC（M4A/MP4）、OGG Vorbis、Opus、ADPCM；FLAC、ALAC、WAV / AIFF（PCM）；Matroska 等容器。
+- **CUE 分轨**：同目录的 `.cue` 会被自动解析，整轨镜像按 `TRACK` 拆成独立列表项；每首曲目有独立标题、艺术家、专辑、时长，播放时从对应偏移开始并在下一轨处结束。支持 `FILE` 多文件、`INDEX 00` 预间隙、`REM DATE` / `REM GENRE`，并兼容 UTF-8 BOM / GBK / UTF-16 编码。
 - **FFmpeg 扩展**：WMA、APE、WavPack、DSD（DSF/DFF）、MPC、TAK、TTA 等。扫描时会自动读取时长，播放、暂停、拖动进度都可用。
 - **FFmpeg 来源**（按顺序查找）：
   1. 环境变量 `MOONDOT_FFMPEG` 指向 `ffmpeg.exe`；
@@ -153,6 +159,7 @@ MoonDot/
 │  │  ├─ library.rs            # 曲库扫描、缓存、封面、歌词
 │  │  ├─ audio.rs              # 独立音频线程与播放器状态
 │  │  ├─ ffmpeg.rs             # 可选 FFmpeg 流式解码后端
+│  │  ├─ cue.rs                # CUE 分轨解析
 │  │  └─ lib.rs                # 应用初始化与命令注册
 │  ├─ capabilities/            # Tauri 权限
 │  ├─ icons/                   # 应用图标
@@ -190,7 +197,7 @@ MoonDot/
 ## 路线图
 
 - [x] 可选接入 FFmpeg 后端，进一步扩大格式覆盖（WMA / APE / DSD 等）
-- [ ] CUE 分轨
+- [x] CUE 分轨
 - [ ] 更丰富的标签编辑能力
 - [ ] 自定义主题色与界面密度
 - [ ] 全局媒体键与系统媒体控制中心（SMTC）

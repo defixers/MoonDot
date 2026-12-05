@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rodio::source::SeekError;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
@@ -51,6 +52,8 @@ enum AudioCommand {
     Load {
         path: String,
         duration_hint: f64,
+        start: f64,
+        segment: Option<f64>,
         reply: Sender<Result<AudioSnapshot, String>>,
     },
     Play,
@@ -87,11 +90,19 @@ impl AudioState {
             .map_err(|_| "音频引擎不可用".to_string())
     }
 
-    pub fn load(&self, path: String, duration_hint: f64) -> Result<AudioSnapshot, String> {
+    pub fn load(
+        &self,
+        path: String,
+        duration_hint: f64,
+        start: f64,
+        segment: Option<f64>,
+    ) -> Result<AudioSnapshot, String> {
         let (reply_tx, reply_rx) = mpsc::channel();
         self.send(AudioCommand::Load {
             path,
             duration_hint,
+            start,
+            segment,
             reply: reply_tx,
         })?;
         reply_rx
@@ -146,18 +157,117 @@ struct LoadedSource {
     duration: f64,
 }
 
+/// Plays one time range of a longer source: used for CUE virtual tracks.
+struct SegmentSource<S> {
+    inner: S,
+    start: Duration,
+    duration: Option<Duration>,
+    skip: u64,
+    played: u64,
+    total_samples: Option<u64>,
+}
+
+impl<S: Source<Item = f32>> SegmentSource<S> {
+    fn new(inner: S, start: Duration, duration: Option<Duration>, skip: Duration) -> Self {
+        let rate = inner.sample_rate().get() as f64;
+        let channels = inner.channels().get() as f64;
+        let to_samples = |value: Duration| (value.as_secs_f64() * rate * channels).round() as u64;
+        Self {
+            skip: to_samples(skip),
+            total_samples: duration.map(to_samples),
+            inner,
+            start,
+            duration,
+            played: 0,
+        }
+    }
+}
+
+impl<S: Source<Item = f32>> Iterator for SegmentSource<S> {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if self.skip > 0 {
+                self.skip -= 1;
+                self.inner.next()?;
+                continue;
+            }
+            if let Some(total) = self.total_samples {
+                if self.played >= total {
+                    return None;
+                }
+            }
+            let sample = self.inner.next()?;
+            self.played += 1;
+            return Some(sample);
+        }
+    }
+}
+
+impl<S: Source<Item = f32>> Source for SegmentSource<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        self.inner.current_span_len()
+    }
+
+    fn channels(&self) -> rodio::ChannelCount {
+        self.inner.channels()
+    }
+
+    fn sample_rate(&self) -> rodio::SampleRate {
+        self.inner.sample_rate()
+    }
+
+    fn total_duration(&self) -> Option<Duration> {
+        self.duration
+            .or_else(|| self.inner.total_duration().map(|total| total.saturating_sub(self.start)))
+    }
+
+    fn try_seek(&mut self, position: Duration) -> Result<(), SeekError> {
+        let position = self.duration.map(|total| position.min(total)).unwrap_or(position);
+        self.inner
+            .try_seek(self.start.saturating_add(position))?;
+        self.skip = 0;
+        self.played = 0;
+        Ok(())
+    }
+}
+
 /// Prefer the built-in Symphonia decoder. Fall back to an external FFmpeg
 /// process for containers/codecs it does not support (WMA, APE, DSD, ...).
-fn open_source(path: &str, duration_hint: f64) -> Result<LoadedSource, String> {
+fn open_source(
+    path: &str,
+    duration_hint: f64,
+    start: f64,
+    segment: Option<f64>,
+) -> Result<LoadedSource, String> {
+    let start = Duration::from_secs_f64(start.max(0.0));
+    let segment = segment
+        .filter(|duration| duration.is_finite() && *duration > 0.0)
+        .map(Duration::from_secs_f64);
     let file = File::open(path).map_err(|error| format!("无法读取文件：{error}"))?;
-    if let Ok(decoder) = Decoder::try_from(file) {
-        let duration = decoder
-            .total_duration()
-            .map(|duration| duration.as_secs_f64())
-            .unwrap_or(duration_hint.max(0.0));
+    if let Ok(mut decoder) = Decoder::try_from(file) {
+        let mut skip = Duration::ZERO;
+        if start > Duration::ZERO && decoder.try_seek(start).is_err() {
+            // Some decoders cannot seek; decode from the beginning and discard
+            // the lead-in instead. This is slower but still correct.
+            skip = start;
+        }
+        let duration = segment
+            .or_else(|| {
+                decoder
+                    .total_duration()
+                    .map(|total| total.saturating_sub(start))
+            })
+            .unwrap_or_else(|| Duration::from_secs_f64(duration_hint.max(0.0)));
+        let source: Box<dyn Source + Send> = if segment.is_some() || start > Duration::ZERO {
+            Box::new(SegmentSource::new(decoder, start, segment, skip))
+        } else {
+            Box::new(decoder)
+        };
         return Ok(LoadedSource {
-            source: Box::new(decoder),
-            duration,
+            source,
+            duration: duration.as_secs_f64(),
         });
     }
 
@@ -165,16 +275,23 @@ fn open_source(path: &str, duration_hint: f64) -> Result<LoadedSource, String> {
         "无法解码该音频格式。可将 ffmpeg.exe 放在应用目录、加入 PATH，或设置 MOONDOT_FFMPEG。"
             .to_string()
     })?;
-    let duration = if duration_hint > 0.0 {
-        duration_hint
+    let duration = segment.map(|duration| duration.as_secs_f64()).unwrap_or_else(|| {
+        if duration_hint > 0.0 {
+            duration_hint
+        } else {
+            ffmpeg::probe_duration(Path::new(path)).unwrap_or(0.0)
+        }
+    });
+    // For a CUE segment the FFmpeg process is positioned at `start`, so its
+    // own total duration must not cap that offset to the segment length.
+    let ffmpeg_hint = if segment.is_some() { 0.0 } else { duration_hint };
+    let source = ffmpeg::FfmpegSource::new(exe, Path::new(path), start, ffmpeg_hint)?;
+    let source: Box<dyn Source + Send> = if segment.is_some() {
+        Box::new(SegmentSource::new(source, start, segment, Duration::ZERO))
     } else {
-        ffmpeg::probe_duration(Path::new(path)).unwrap_or(0.0)
+        Box::new(source)
     };
-    let source = ffmpeg::FfmpegSource::new(exe, Path::new(path), Duration::ZERO, duration)?;
-    Ok(LoadedSource {
-        source: Box::new(source),
-        duration,
-    })
+    Ok(LoadedSource { source, duration })
 }
 
 struct Engine {
@@ -212,11 +329,13 @@ impl Engine {
         &mut self,
         path: &str,
         duration_hint: f64,
+        start: f64,
+        segment: Option<f64>,
         snapshot: &Arc<Mutex<AudioSnapshot>>,
     ) -> Result<AudioSnapshot, String> {
         self.ensure_device()?;
 
-        let loaded = open_source(path, duration_hint)?;
+        let loaded = open_source(path, duration_hint, start, segment)?;
         let duration = loaded.duration;
 
         if let Some(player) = self.player.take() {
@@ -375,9 +494,11 @@ fn audio_loop(
             Ok(AudioCommand::Load {
                 path,
                 duration_hint,
+                start,
+                segment,
                 reply,
             }) => {
-                let result = engine.load(&path, duration_hint, &snapshot);
+                let result = engine.load(&path, duration_hint, start, segment, &snapshot);
                 if let Err(message) = result.as_ref() {
                     engine.stop(&snapshot);
                     fail(&snapshot, &path, message);
@@ -416,13 +537,22 @@ pub async fn audio_load(
     state: State<'_, AudioState>,
     path: String,
     duration_hint: Option<f64>,
+    start: Option<f64>,
+    segment: Option<f64>,
 ) -> Result<AudioSnapshot, String> {
     // Opening and probing a file can take a moment for large or remote files.
     // Keep the command off the UI thread and only wait on the audio thread.
     let engine = state.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || engine.load(path, duration_hint.unwrap_or(0.0)))
-        .await
-        .map_err(|error| format!("音频引擎错误：{error}"))?
+    tauri::async_runtime::spawn_blocking(move || {
+        engine.load(
+            path,
+            duration_hint.unwrap_or(0.0),
+            start.unwrap_or(0.0),
+            segment,
+        )
+    })
+    .await
+    .map_err(|error| format!("音频引擎错误：{error}"))?
 }
 
 #[tauri::command]

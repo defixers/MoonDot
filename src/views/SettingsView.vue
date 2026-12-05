@@ -150,7 +150,7 @@ async function removeFolder(folder: string) {
         </div>
 
         <p class="format-note">
-          支持 MP3、FLAC、WAV、OGG、M4A 等；可选 FFmpeg 支持 WMA、APE 等格式。
+          支持 MP3、FLAC、WAV、OGG、M4A 等；同目录 .cue 自动分轨；可选 FFmpeg 支持 WMA、APE 等格式。
         </p>
       </section>
 

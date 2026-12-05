@@ -14,12 +14,25 @@ pub const AUDIO_EXTENSIONS: &[&str] = &[
     "ac3", "dts", "tak", "tta",
 ];
 
+/// A virtual track carved out of a CUE sheet.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CueInfo {
+    /// Absolute path to the `.cue` file that produced this track.
+    pub cue_path: String,
+    /// Start offset inside `Track.path`, in seconds.
+    pub start: f64,
+    /// End offset inside `Track.path`, in seconds. Zero when unknown.
+    pub end: f64,
+}
+
 /// A single playable (or at least indexable) audio file.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
-    /// Stable id. Currently the absolute file path, which is also the natural
-    /// key for favourites / playlists.
+    /// Stable id. A file path for normal tracks, or `<path>#cue=<start>` for a
+    /// CUE virtual track, which is also the natural key for favourites /
+    /// playlists.
     pub id: String,
     pub path: String,
     /// Root folder this track was discovered under. Kept so a folder can be
@@ -54,6 +67,9 @@ pub struct Track {
     pub size: u64,
     /// Unix timestamp (seconds) of the last file modification.
     pub modified: u64,
+    /// Present only for virtual tracks from a CUE sheet.
+    #[serde(default)]
+    pub cue: Option<CueInfo>,
 }
 
 /// Persisted library document (`library.json` in the app data directory).
@@ -69,7 +85,7 @@ pub struct LibraryData {
 impl Default for LibraryData {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: 2,
             folders: Vec::new(),
             tracks: Vec::new(),
             scanned_at: 0,

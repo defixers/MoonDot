@@ -1,4 +1,5 @@
 mod audio;
+mod cue;
 mod ffmpeg;
 mod library;
 mod models;

@@ -105,7 +105,14 @@ export const usePlayerStore = defineStore('player', () => {
     duration.value = track.duration > 0 ? track.duration : 0
     try {
       await api.audio.setVolume(ui.effectiveVolume)
-      await api.audio.load(track.path, track.duration > 0 ? track.duration : null)
+      const start = track.cue?.start ?? 0
+      const segment = track.cue && track.duration > 0 ? track.duration : null
+      await api.audio.load(
+        track.path,
+        track.duration > 0 ? track.duration : null,
+        start,
+        segment,
+      )
       if (token !== loadToken) return
       if (autoplay) {
         await api.audio.play()
