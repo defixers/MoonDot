@@ -1,0 +1,55 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MoonDot",
+  "version": "0.1.0",
+  "identifier": "com.moondot.player",
+  "build": {
+    "beforeDevCommand": "node scripts/dev-prepare.mjs && pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "MoonDot",
+        "width": 1180,
+        "height": 760,
+        "minWidth": 900,
+        "minHeight": 580,
+        "center": true,
+        "decorations": false,
+        "resizable": true,
+        "visible": false,
+        "backgroundColor": "#0c100e"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "category": "Music",
+    "publisher": "归尘回梦",
+    "copyright": "Copyright © 2026 归尘回梦",
+    "shortDescription": "轻盈、安静的本地音乐播放器",
+    "longDescription": "MoonDot（月句）是一款为 Windows 打造的轻量本地音乐播放器，专注于快速启动、安静的界面与广泛的音频格式支持。",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": false
+      }
+    }
+  }
+}

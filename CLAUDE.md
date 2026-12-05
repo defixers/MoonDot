@@ -1,0 +1,214 @@
+# CLAUDE.md
+
+MoonDot（月句）项目协作说明。写给未来参与本项目的 AI / 人类开发者。
+开始改代码前请完整读一遍，尤其是「不变量」与「常见坑」两节。
+
+## 项目是什么
+
+面向 Windows 10 / 11 的个人本地音乐播放器。技术栈固定为 **Tauri 2 + Vue 3 + Vite + TypeScript + Rust**。
+目标是「轻盈、安静、快」：小体积、快启动、低常驻内存、界面干净、零网络请求。
+
+产品名：**MoonDot**，中文名：**月句**。
+作者 / 版权：**归尘回梦**。开源协议：**MIT**（见 `LICENSE`）。
+
+## 常用命令
+
+在仓库根目录执行。PowerShell 如果被 ExecutionPolicy 拦住，使用 `pnpm.cmd` 或 `cmd /c "pnpm ..."`。
+
+```bash
+pnpm install                 # 安装前端依赖
+pnpm dev                     # 仅 Vite 前端，浏览器里看 UI（没有 Tauri API）
+pnpm dev:prepare             # 开发前修复 Windows 调试 exe 的完整性标签（通常自动执行）
+pnpm build                   # vue-tsc 类型检查 + 前端生产构建
+pnpm tauri dev               # 完整桌面应用（推荐日常开发）
+pnpm tauri build             # 构建 NSIS 安装包
+cargo check --manifest-path src-tauri/Cargo.toml   # 只检查 Rust
+pnpm tauri icon src-tauri/icons/app-icon.png       # 从 1024px 源图重生成平台图标
+```
+
+重新生成源图标：
+
+```bash
+python scripts/generate_icon.py
+```
+
+Python 环境需要 Pillow（仓库不负责安装依赖；本机运行时自带）。
+
+## 目录速览
+
+```text
+src/
+  App.vue              应用外壳、页面切换、全局快捷键、窗口显示
+  main.ts              createApp + Pinia + 全局样式入口
+  types.ts             与 Rust serde 结构一一对应的 TS 类型
+  lib/api.ts           唯一允许直接 invoke 的地方
+  lib/format.ts        时间/大小/音质/路径格式化
+  lib/lyrics.ts        LRC 解析与当前行计算
+  lib/cover.ts         封面按需加载 + 会话缓存
+  stores/ui.ts         主题、音量、当前视图、搜索、Toast、Confirm
+  stores/library.ts    曲库、扫描进度、收藏、文件夹
+  stores/player.ts     播放队列、播放状态轮询、歌词、循环/随机
+  stores/playlists.ts  本地歌单 CRUD
+  components/          TitleBar、SideBar、TrackList、PlayerBar、NowPlaying…
+  views/               LibraryView、NowPlayingView、SettingsView
+  styles/tokens.css    设计令牌（明暗主题）
+  styles/base.css      重置、应用布局、通用控件
+src-tauri/
+  src/models.rs        Track / LibraryData / ScanProgress / CoverData / LyricsData / AppInfo
+  src/library.rs       扫描、缓存、封面、歌词、文件夹管理
+  src/audio.rs         独立音频线程、rodio Player、状态快照、结束事件
+  src/lib.rs           Tauri Builder、插件、状态、命令注册
+  capabilities/default.json  权限白名单
+  tauri.conf.json      窗口、CSP、打包配置
+scripts/dev-prepare.mjs  开发前修复 Windows 调试 exe 的完整性标签
+licenses/                第三方字体许可证
+```
+
+## 数据流
+
+### 扫描
+
+1. 前端 `library.addFolder()` 调 `tauri-plugin-dialog` 选目录。
+2. `invoke('add_library_folder', { folder })` → `library.rs` 规范化路径、写入 `LibraryData.folders`。
+3. `walkdir` 枚举音频文件，`rayon` 并行解析 `lofty` 元数据。
+4. 每处理 25 首发出 `library:scan-progress` 事件；前端 `library.ts` 监听并更新进度条。
+5. 扫描完成后排序、写缓存、返回完整 `LibraryData`。
+
+缓存文件：`{app_data_dir}/library.json`，当前 `version = 1`。
+修改数据结构时**必须**升版本或在 `load` 时做迁移，否则旧缓存会让新字段为 `null`。
+
+### 播放
+
+1. `player.playTracks()` 设定队列并选中索引。
+2. `player.ts` → `invoke('audio_load', { path, durationHint })`。
+3. `audio.rs` 的专用线程接收命令，用 `rodio::Decoder` 打开文件，挂到常驻 `Player` 上。
+4. 前端每 250ms 调 `audio_state` 拉取位置；后端每 100ms 更新快照。
+5. 播放自然结束时后端发 `audio:ended` 一次，前端处理循环 / 下一首。
+6. 切歌通过递增 `loadToken` 丢弃过期返回，避免快速点击导致状态错乱。
+
+### 持久化
+
+| 内容 | 位置 | key |
+| --- | --- | --- |
+| 曲库索引 | 系统应用数据目录 `library.json` | — |
+| 主题 / 音量 / 静音 | `localStorage` | `moondot.ui` |
+| 收藏 | `localStorage` | `moondot.favorites` |
+| 歌单 | `localStorage` | `moondot.playlists` |
+
+`public/theme-init.js` 在首帧前读取 `moondot.ui`，把 `data-theme` 写到 `<html>`，避免主题闪烁。
+改主题存储格式时要同步修改这个脚本。
+
+## 设计系统
+
+- 只使用 `src/styles/tokens.css` 里的 CSS 变量，不要在组件里硬编码颜色。
+- 主题通过 `html[data-theme="light" | "dark"]` 切换；`ui.setTheme()` 负责持久化与系统主题监听。
+- 主色是玉石绿（明色 `#2f9e82` / 暗色 `#6fd6b8`），背景是低饱和的绿灰。
+- 字体：`Noto Sans SC Variable`（`@fontsource-variable/noto-sans-sc`，SIL OFL 1.1，本地打包）；标题同样使用它，依靠字重区分层级。
+- 布局：侧栏 `232px` + 主区域 + 底部播放条 `86px`；列表行高 `56px`（TrackList 的虚拟滚动依赖这个常量）。
+- 通用类：`.icon-btn`、`.btn`（`btn-primary/soft/ghost/danger/sm`）、`.field`、`.chip`、`.range`、`.track-grid`。
+- 文案使用中文，语气安静、克制；不要加入感叹号堆砌或营销话术。
+- 动效保持短（120–240ms），新增动画考虑 `prefers-reduced-motion`。
+
+## IPC 命令清单
+
+前端只通过 `src/lib/api.ts` 调用，命令名与参数名必须与 Rust 保持一致
+（Rust 用 snake_case，JS 侧用 camelCase 传参，Tauri 会自动转换）。
+
+| 命令 | 参数 | 返回 |
+| --- | --- | --- |
+| `get_library` | — | `LibraryData` |
+| `add_library_folder` | `folder` | `LibraryData` |
+| `rescan_library` | — | `LibraryData` |
+| `remove_library_folder` | `folder` | `LibraryData` |
+| `get_cover` | `path` | `CoverData \| null` |
+| `get_lyrics` | `path` | `LyricsData \| null` |
+| `app_info` | — | `AppInfo` |
+| `audio_state` | — | `AudioSnapshot` |
+| `audio_load` | `path`, `durationHint` | `AudioSnapshot` |
+| `audio_play` / `audio_pause` / `audio_stop` | — | `void` |
+| `audio_seek` | `position`（秒） | `void` |
+| `audio_set_volume` | `volume`（0–1） | `void` |
+
+事件：`library:scan-progress`（`ScanProgress`）、`audio:ended`（无载荷）。
+改事件名时同步改 `library.rs` / `audio.rs` 与前端监听处。
+
+## 如何新增一个功能
+
+以「歌曲评分」为例：
+
+1. **Rust 数据结构**：在 `models.rs` 给 `Track` 加字段（serde camelCase），考虑缓存迁移。
+2. **命令**：在 `library.rs` 写 `#[tauri::command]`，在 `lib.rs` 的 `invoke_handler` 注册。
+3. **权限**：如果用到新的 Tauri API，在 `capabilities/default.json` 补权限；如果访问外部资源，在 `tauri.conf.json` 的 `csp` 补来源。
+4. **类型**：同步 `src/types.ts`。
+5. **API 封装**：只在 `src/lib/api.ts` 增加方法。
+6. **状态**：需要跨组件共享才进 Pinia store；纯局部状态留在组件里。
+7. **UI**：复用 `components/` 里已有控件与设计令牌，不要另起一套样式。
+8. **验证**：`pnpm build` 必须过；再跑 `pnpm tauri dev` 手动点一遍相关路径。
+
+新增格式支持时，先确认 Symphonia 是否有对应解码器；目前依赖 `symphonia-all`。
+如果要接 FFmpeg 后端，建议新增 `src-tauri/src/decoder/` 抽象，不要直接把 ffmpeg 调用散落在 `audio.rs`。
+
+## 不变量（不要破坏）
+
+1. **播放引擎只活在 `moondot-audio` 线程里**。`MixerDeviceSink` / `Player` 不要跨线程移动或放进 Tauri 全局状态；命令通过 channel 传递。
+2. **`audio.rs` 需要 `use rodio::Source;`**，否则 `total_duration()` 不可用。
+3. **前端不能直接读文件系统**。所有文件操作走 Rust 命令；封面走 base64 data URL。
+4. **不要引入网络请求**。CSP 是 `default-src 'self'`，任何远端字体 / 图片 / 统计都会失败，也违背产品定位。
+5. **列表虚拟滚动依赖固定行高 56px**。改行高必须同时改 `TrackList.vue` 的 `ROW_HEIGHT` 和 `.track-grid` 样式。
+6. **主窗口 `visible: false`**，由前端 `getCurrentWindow().show()` 显示；`lib.rs` 有 3 秒兜底显示。改动初始化顺序时保留兜底。
+7. **快速连续切歌靠 `loadToken` 防竞态**，不要删。
+8. **收藏 / 歌单 / 主题 key 不要改名**，否则用户数据丢失；需要迁移就写迁移逻辑。
+9. **Rust 侧不要阻塞主线程**：扫描 / 解析使用 async + rayon，命令保持轻量。
+10. **类型严格**：`tsconfig` 开了 `strict` 与 `noUnusedLocals`；不要用 `any` 绕过。
+
+## 常见坑
+
+- **PowerShell 禁止 `pnpm.ps1`**：用 `pnpm.cmd` 或 `cmd /c`，不要改系统策略。
+- **Tauri 前端路由**：本项目没有 vue-router，页面是 `ui.view` 状态机，别引入路由增加体积。
+- **`onMounted` 里调用 Tauri API** 要 try/catch：`pnpm dev` 在浏览器里没有 `window.__TAURI_INTERNALS__`。
+- **lofty 没有 `year()`**：用 `tag.date().map(|d| d.year as u32)`，`Timestamp.year` 是公开字段。
+- **`rodio::Player` 的 `empty()`** 表示队列空，不是「暂停」；暂停用 `is_paused()`。
+- **扫描结果必须去重**：同一首歌可能通过父 / 子文件夹被加入两次，`library.rs` 用规范化路径去重。
+- **歌词编码**：`.lrc` 可能是 GBK / UTF-16，`decode_text` 已处理；新增读取路径时复用它。
+- **封面体积**：内嵌封面可能很大，后端限制 8MB；不要在前端把原图反复解码。
+- **窗口按钮**：无边框窗口需要 `core:window:allow-*` 权限；新增最小化 / 最大化相关调用先看 capabilities。
+- **图标**：改 `scripts/generate_icon.py` 后要重跑 `python scripts/generate_icon.py` 与 `pnpm tauri icon ...`，只改 PNG 不会更新 `.ico`。
+- **构建产物**：`dist/`、`src-tauri/target/`、`node_modules/`、`release/` 不提交。
+- **从沙箱 / 低完整性环境复制出来的 exe 启动即崩溃（0xc0000409，WebView2 拒绝访问）**：先看 `icacls MoonDot.exe` 末尾的 Mandatory Label。如果是 `Low Mandatory Level`，执行 `icacls MoonDot.exe /setintegritylevel medium`；这是 Windows 完整性级别问题，不是应用代码问题。`pnpm tauri dev` 会通过 `scripts/dev-prepare.mjs` 在启动前自动修复。
+- **字体**：界面字体由 `@fontsource-variable/noto-sans-sc` 提供，`main.ts` 已引入；不要改回 Segoe UI / 微软雅黑，也不要引用在线字体。新增字体必须把 OFL/Apache 等许可证副本放进 `licenses/`。
+- **NSIS 安装包首次构建**：Tauri 会从 GitHub 下载 `nsis_tauri_utils`；网络受限时可设置 `NSIS_PATH` 指向本机 NSIS 目录。安装包默认装到 `%LOCALAPPDATA%\MoonDot`，不需要管理员权限。
+
+## 代码风格
+
+- Vue：`<script setup lang="ts">`，组件名 PascalCase，文件名与组件名一致。
+- 组合式函数以 `use` 开头；store 用 `defineStore('name', () => { ... })` 的 setup 写法。
+- 导入顺序：Vue → 第三方 → 本地组件 → store/lib → 类型。
+- 模板事件处理器尽量写 `@click="player.toggle()"`，避免把事件对象误传给无参函数。
+- 注释只解释「为什么」，不复述代码；中文注释可以。
+- 不要为了小功能引入新依赖；优先用现有 Vue / Pinia / lucide / 原生 API。
+
+## 验收清单
+
+提交前至少完成：
+
+```bash
+pnpm build
+cargo check --manifest-path src-tauri/Cargo.toml
+pnpm tauri dev
+```
+
+手动检查：
+
+- [ ] 冷启动能看到窗口（无白屏、无主题闪烁），关闭 / 最小化 / 最大化正常。
+- [ ] 添加含中文路径的文件夹，扫描进度正常，曲目信息与封面正确。
+- [ ] 播放 MP3 / FLAC / M4A / OGG，暂停、拖动、音量、切歌、播完自动下一首。
+- [ ] 收藏、创建歌单、加入歌单、重启应用后数据仍在。
+- [ ] 明 / 暗 / 跟随系统切换正常，重启后保持。
+- [ ] 搜索、排序、空状态、右键菜单、弹窗、Toast 不遮挡播放条。
+- [ ] 快速连点下一首不崩、不串歌。
+- [ ] `pnpm build` 的产物 gzip 体积没有明显膨胀（当前 JS 约 60KB gzip）。
+
+## 联系与许可
+
+MoonDot 由 **归尘回梦** 维护，MIT License。
+做改动时保持界面与交互的克制：这个应用的价值在于「不打扰」。

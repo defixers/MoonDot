@@ -1,0 +1,397 @@
+import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+import { api } from '../lib/api'
+import { clamp } from '../lib/format'
+import type { LyricsData, RepeatMode, Track } from '../types'
+import { useUiStore } from './ui'
+
+function messageOf(error: unknown): string {
+  if (error instanceof Error) return error.message
+  return String(error)
+}
+
+export const usePlayerStore = defineStore('player', () => {
+  const ui = useUiStore()
+
+  const queue = ref<Track[]>([])
+  const index = ref(-1)
+  const position = ref(0)
+  const duration = ref(0)
+  const playing = ref(false)
+  const loading = ref(false)
+  const error = ref<string | null>(null)
+  const repeat = ref<RepeatMode>('off')
+  const shuffle = ref(false)
+  const lyrics = ref<LyricsData | null>(null)
+  const lyricsLoading = ref(false)
+
+  const current = computed<Track | null>(() =>
+    index.value >= 0 ? (queue.value[index.value] ?? null) : null,
+  )
+  const hasCurrent = computed(() => current.value !== null)
+  const hasNext = computed(() => queue.value.length > 1)
+
+  let tickTimer: number | null = null
+  let pollBusy = false
+  let loadToken = 0
+  let lyricsToken = 0
+  let endedHandled = true
+  let history: number[] = []
+  let volumeTimer: number | null = null
+  let initialized = false
+  const lyricsCache = new Map<string, LyricsData | null>()
+
+  function startTicker() {
+    if (tickTimer !== null) return
+    tickTimer = window.setInterval(() => void poll(), 250)
+  }
+
+  function stopTicker() {
+    if (tickTimer === null) return
+    window.clearInterval(tickTimer)
+    tickTimer = null
+  }
+
+  async function poll() {
+    if (!current.value || pollBusy) return
+    pollBusy = true
+    try {
+      const snapshot = await api.audio.state()
+      if (!current.value) return
+      playing.value = snapshot.playing
+      if (!loading.value) position.value = snapshot.position
+      if (snapshot.duration > 0) duration.value = snapshot.duration
+      error.value = snapshot.error ?? null
+      if (snapshot.ended && !endedHandled) {
+        endedHandled = true
+        void handleEnded()
+      }
+      if (!snapshot.playing && !loading.value) stopTicker()
+    } catch {
+      // A transient IPC failure should not tear down the UI.
+    } finally {
+      pollBusy = false
+    }
+  }
+
+  async function loadLyrics(track: Track) {
+    const token = ++lyricsToken
+    lyrics.value = null
+    if (lyricsCache.has(track.path)) {
+      lyrics.value = lyricsCache.get(track.path) ?? null
+      lyricsLoading.value = false
+      return
+    }
+    lyricsLoading.value = true
+    try {
+      const result = await api.lyrics(track.path)
+      lyricsCache.set(track.path, result)
+      if (token === lyricsToken) lyrics.value = result
+    } catch {
+      lyricsCache.set(track.path, null)
+    } finally {
+      if (token === lyricsToken) lyricsLoading.value = false
+    }
+  }
+
+  async function loadCurrent(autoplay: boolean) {
+    const track = current.value
+    if (!track) return
+    const token = ++loadToken
+    endedHandled = false
+    loading.value = true
+    error.value = null
+    position.value = 0
+    duration.value = track.duration > 0 ? track.duration : 0
+    try {
+      await api.audio.setVolume(ui.effectiveVolume)
+      await api.audio.load(track.path, track.duration > 0 ? track.duration : null)
+      if (token !== loadToken) return
+      if (autoplay) {
+        await api.audio.play()
+        playing.value = true
+        startTicker()
+      } else {
+        // Loading always starts the native player; keep the paused selection
+        // actually paused so the play button remains truthful.
+        await api.audio.pause()
+        playing.value = false
+        stopTicker()
+      }
+      void loadLyrics(track)
+      void poll()
+    } catch (cause) {
+      if (token !== loadToken) return
+      playing.value = false
+      error.value = messageOf(cause)
+      ui.toast(`无法播放「${track.title}」：${messageOf(cause)}`, 'error', 5000)
+    } finally {
+      if (token === loadToken) loading.value = false
+    }
+  }
+
+  async function select(target: number, autoplay = true) {
+    if (target < 0 || target >= queue.value.length) return
+    index.value = target
+    await loadCurrent(autoplay)
+  }
+
+  async function playTracks(tracks: Track[], startIndex = 0) {
+    const list = tracks.filter((track) => !!track)
+    if (list.length === 0) return
+    queue.value = list
+    history = []
+    await select(clamp(startIndex, 0, list.length - 1), true)
+  }
+
+  async function playTrack(track: Track, contextTracks?: Track[]) {
+    if (contextTracks && contextTracks.length > 0) {
+      const startIndex = Math.max(
+        0,
+        contextTracks.findIndex((item) => item.id === track.id),
+      )
+      await playTracks(contextTracks, startIndex)
+      return
+    }
+    const existing = queue.value.findIndex((item) => item.id === track.id)
+    if (existing >= 0) {
+      index.value = existing
+      await loadCurrent(true)
+      return
+    }
+    queue.value = [track]
+    history = []
+    await select(0, true)
+  }
+
+  async function toggle() {
+    if (!current.value) {
+      ui.toast('先选一首歌，再开始播放', 'info')
+      return
+    }
+    if (loading.value) return
+    try {
+      if (playing.value) {
+        await api.audio.pause()
+        playing.value = false
+        await poll()
+        stopTicker()
+      } else {
+        if (error.value) {
+          await loadCurrent(true)
+          return
+        }
+        // The native player's queue is empty after a natural ending; reload the
+        // current track instead of trying to resume a finished source.
+        if (duration.value > 0 && position.value >= duration.value - 0.5) {
+          await loadCurrent(true)
+          return
+        }
+        await api.audio.play()
+        playing.value = true
+        startTicker()
+      }
+    } catch (cause) {
+      ui.toast(messageOf(cause), 'error')
+    }
+  }
+
+  async function seek(seconds: number) {
+    if (!current.value) return
+    const target = clamp(seconds, 0, duration.value > 0 ? duration.value : seconds)
+    position.value = target
+    try {
+      await api.audio.seek(target)
+      await poll()
+    } catch (cause) {
+      ui.toast(messageOf(cause), 'error')
+    }
+  }
+
+  function nextIndex(auto: boolean): number | null {
+    const length = queue.value.length
+    if (length === 0) return null
+    if (shuffle.value && length > 1) {
+      let target = index.value
+      for (let attempt = 0; attempt < 12 && target === index.value; attempt += 1) {
+        target = Math.floor(Math.random() * length)
+      }
+      return target === index.value ? (index.value + 1) % length : target
+    }
+    const target = index.value + 1
+    if (target >= length) {
+      if (auto && repeat.value !== 'all') return null
+      return 0
+    }
+    return target
+  }
+
+  async function next(auto = false) {
+    const target = nextIndex(auto)
+    if (target === null) {
+      playing.value = false
+      position.value = duration.value
+      stopTicker()
+      return
+    }
+    if (index.value >= 0) history.push(index.value)
+    await select(target, true)
+  }
+
+  async function prev() {
+    if (!current.value) return
+    if (duration.value > 0 && position.value >= duration.value - 0.5) {
+      await loadCurrent(true)
+      return
+    }
+    if (position.value > 4) {
+      await seek(0)
+      return
+    }
+    let target: number
+    if (shuffle.value && history.length > 0) {
+      target = history.pop() ?? 0
+    } else {
+      target = index.value - 1
+      if (target < 0) target = queue.value.length - 1
+    }
+    await select(target, true)
+  }
+
+  async function handleEnded() {
+    if (repeat.value === 'one') {
+      await loadCurrent(true)
+      return
+    }
+    if (index.value < queue.value.length - 1 || repeat.value === 'all') {
+      await next(true)
+      return
+    }
+    playing.value = false
+    position.value = duration.value
+    stopTicker()
+  }
+
+  function playNextInQueue(track: Track) {
+    if (!current.value || index.value < 0) {
+      void playTrack(track)
+      return
+    }
+    queue.value = [
+      ...queue.value.slice(0, index.value + 1),
+      track,
+      ...queue.value.slice(index.value + 1),
+    ]
+    history = []
+    ui.toast('已添加到下一首播放', 'success')
+  }
+
+  function removeFromQueue(trackId: string) {
+    const removedIndex = queue.value.findIndex((track) => track.id === trackId)
+    if (removedIndex < 0) return
+    if (queue.value.length === 1) {
+      void clearQueue()
+      return
+    }
+    queue.value = queue.value.filter((track) => track.id !== trackId)
+    if (removedIndex < index.value) index.value -= 1
+    else if (removedIndex === index.value) {
+      index.value = Math.min(index.value, queue.value.length - 1)
+      void loadCurrent(playing.value)
+    }
+  }
+
+  async function clearQueue() {
+    try {
+      await api.audio.stop()
+    } catch {
+      // Ignore.
+    }
+    stopTicker()
+    queue.value = []
+    index.value = -1
+    position.value = 0
+    duration.value = 0
+    playing.value = false
+    loading.value = false
+    error.value = null
+    lyrics.value = null
+    lyricsToken += 1
+    history = []
+  }
+
+  function setVolume(value: number) {
+    ui.setVolume(value)
+    scheduleVolume()
+  }
+
+  function toggleMute() {
+    ui.toggleMute()
+    scheduleVolume()
+  }
+
+  function scheduleVolume() {
+    if (volumeTimer !== null) window.clearTimeout(volumeTimer)
+    volumeTimer = window.setTimeout(() => {
+      volumeTimer = null
+      void api.audio.setVolume(ui.effectiveVolume).catch(() => undefined)
+    }, 60)
+  }
+
+  function toggleRepeat() {
+    repeat.value =
+      repeat.value === 'off' ? 'all' : repeat.value === 'all' ? 'one' : 'off'
+  }
+
+  function toggleShuffle() {
+    shuffle.value = !shuffle.value
+    history = []
+  }
+
+  async function initialize() {
+    if (initialized) return
+    initialized = true
+    try {
+      await api.audio.setVolume(ui.effectiveVolume)
+    } catch {
+      // Audio device may be absent; the first play attempt will report it.
+    }
+  }
+
+  function titleFor(track: Track): string {
+    return track.title || '未知曲目'
+  }
+
+  return {
+    queue,
+    index,
+    current,
+    hasCurrent,
+    hasNext,
+    position,
+    duration,
+    playing,
+    loading,
+    error,
+    repeat,
+    shuffle,
+    lyrics,
+    lyricsLoading,
+    initialize,
+    playTracks,
+    playTrack,
+    toggle,
+    next,
+    prev,
+    seek,
+    handleEnded,
+    playNextInQueue,
+    removeFromQueue,
+    clearQueue,
+    setVolume,
+    toggleMute,
+    toggleRepeat,
+    toggleShuffle,
+    titleFor,
+  }
+})

@@ -1,0 +1,102 @@
+/** Shapes mirrored from the Rust backend (`src-tauri/src/models.rs`). */
+
+export interface Track {
+  id: string
+  path: string
+  folder: string
+  title: string
+  artist: string
+  album: string
+  albumArtist?: string | null
+  genre?: string | null
+  year?: number | null
+  trackNo?: number | null
+  discNo?: number | null
+  duration: number
+  sampleRate?: number | null
+  bitDepth?: number | null
+  bitrate?: number | null
+  channels?: number | null
+  format: string
+  lossless: boolean
+  size: number
+  modified: number
+}
+
+export interface LibraryData {
+  version: number
+  folders: string[]
+  tracks: Track[]
+  scannedAt: number
+}
+
+export interface ScanProgress {
+  scanned: number
+  total: number
+  folder: string
+  phase: 'scanning' | 'done'
+}
+
+export interface AudioSnapshot {
+  path: string | null
+  playing: boolean
+  ended: boolean
+  position: number
+  duration: number
+  volume: number
+  error: string | null
+}
+
+export interface CoverData {
+  dataUrl: string
+  mime: string
+  source: 'embedded' | 'sidecar'
+}
+
+export interface LyricsData {
+  source: 'sidecar' | 'embedded'
+  text: string
+}
+
+export interface AppInfo {
+  name: string
+  version: string
+  author: string
+  license: string
+}
+
+export type ThemeMode = 'system' | 'light' | 'dark'
+export type ResolvedTheme = 'light' | 'dark'
+
+export type ViewKind = 'library' | 'favorites' | 'playlist' | 'folder' | 'now' | 'settings'
+
+export interface View {
+  kind: ViewKind
+  id?: string
+  title?: string
+}
+
+export interface Playlist {
+  id: string
+  name: string
+  trackIds: string[]
+}
+
+export type ToastKind = 'info' | 'success' | 'error'
+
+export interface Toast {
+  id: number
+  message: string
+  kind: ToastKind
+}
+
+export type RepeatMode = 'off' | 'all' | 'one'
+
+export interface ContextMenuItem {
+  label: string
+  action: string
+  icon?: string
+  danger?: boolean
+  disabled?: boolean
+  divider?: boolean
+}

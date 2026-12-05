@@ -1,0 +1,182 @@
+import { defineStore } from 'pinia'
+import { computed, ref } from 'vue'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { open } from '@tauri-apps/plugin-dialog'
+import { api } from '../lib/api'
+import { isTauri } from '../lib/env'
+import { folderLabel } from '../lib/format'
+import type { LibraryData, ScanProgress, Track } from '../types'
+import { useUiStore } from './ui'
+
+const FAVORITES_KEY = 'moondot.favorites'
+
+function readFavorites(): string[] {
+  try {
+    const raw = localStorage.getItem(FAVORITES_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function emptyLibrary(): LibraryData {
+  return { version: 1, folders: [], tracks: [], scannedAt: 0 }
+}
+
+function messageOf(error: unknown): string {
+  if (error instanceof Error) return error.message
+  return String(error)
+}
+
+export const useLibraryStore = defineStore('library', () => {
+  const ui = useUiStore()
+
+  const data = ref<LibraryData>(emptyLibrary())
+  const ready = ref(false)
+  const scanning = ref(false)
+  const scanProgress = ref<ScanProgress | null>(null)
+  const favorites = ref<string[]>(readFavorites())
+  const favoriteSet = computed(() => new Set(favorites.value))
+  const trackMap = computed(() => {
+    const map = new Map<string, Track>()
+    for (const track of data.value.tracks) map.set(track.id, track)
+    return map
+  })
+  const scanPercent = computed(() => {
+    const progress = scanProgress.value
+    if (!progress || progress.total <= 0) return 0
+    return Math.round((progress.scanned / progress.total) * 100)
+  })
+
+  let unlisten: UnlistenFn | null = null
+
+  async function init() {
+    if (ready.value) return
+    ready.value = true
+    if (!isTauri) return
+    if (!unlisten) {
+      try {
+        unlisten = await listen<ScanProgress>('library:scan-progress', (event) => {
+          scanProgress.value = event.payload
+        })
+      } catch {
+        // The event bridge is optional; scanning still works without live progress.
+      }
+    }
+    try {
+      data.value = await api.library.get()
+    } catch (error) {
+      ui.toast(`无法读取音乐库：${messageOf(error)}`, 'error', 5000)
+    }
+  }
+
+  async function runScan(task: () => Promise<LibraryData>, successMessage: string) {
+    scanning.value = true
+    scanProgress.value = {
+      scanned: 0,
+      total: 0,
+      folder: '',
+      phase: 'scanning',
+    }
+    try {
+      const next = await task()
+      data.value = next
+      ui.toast(`${successMessage} · 共 ${next.tracks.length} 首`, 'success')
+      return true
+    } catch (error) {
+      ui.toast(messageOf(error), 'error', 5000)
+      return false
+    } finally {
+      scanning.value = false
+      scanProgress.value = null
+    }
+  }
+
+  async function addFolder(): Promise<boolean> {
+    let selected: string | null = null
+    try {
+      const picked = await open({
+        directory: true,
+        multiple: false,
+        title: '选择音乐文件夹',
+      })
+      selected = typeof picked === 'string' ? picked : null
+    } catch (error) {
+      ui.toast(messageOf(error), 'error')
+      return false
+    }
+    if (!selected) return false
+    return runScan(() => api.library.addFolder(selected), '文件夹已加入曲库')
+  }
+
+  async function rescan(): Promise<boolean> {
+    if (data.value.folders.length === 0) {
+      ui.toast('还没有添加音乐文件夹', 'info')
+      return false
+    }
+    return runScan(() => api.library.rescan(), '曲库已刷新')
+  }
+
+  async function removeFolder(folder: string) {
+    try {
+      data.value = await api.library.removeFolder(folder)
+      ui.toast('已从曲库移除该文件夹', 'success')
+    } catch (error) {
+      ui.toast(messageOf(error), 'error', 4000)
+    }
+  }
+
+  function toggleFavorite(id: string) {
+    if (favorites.value.includes(id)) {
+      favorites.value = favorites.value.filter((favorite) => favorite !== id)
+    } else {
+      favorites.value = [id, ...favorites.value]
+    }
+    try {
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites.value))
+    } catch {
+      // Ignore storage failures.
+    }
+  }
+
+  function isFavorite(id: string): boolean {
+    return favoriteSet.value.has(id)
+  }
+
+  function trackById(id: string): Track | undefined {
+    return trackMap.value.get(id)
+  }
+
+  function folderName(path: string): string {
+    return folderLabel(path)
+  }
+
+  function folderTrackCount(folder: string): number {
+    return data.value.tracks.reduce(
+      (count, track) =>
+        track.folder.toLowerCase() === folder.toLowerCase() ? count + 1 : count,
+      0,
+    )
+  }
+
+  return {
+    data,
+    ready,
+    scanning,
+    scanProgress,
+    scanPercent,
+    favorites,
+    favoriteSet,
+    trackMap,
+    init,
+    addFolder,
+    rescan,
+    removeFolder,
+    toggleFavorite,
+    isFavorite,
+    trackById,
+    folderName,
+    folderTrackCount,
+  }
+})
