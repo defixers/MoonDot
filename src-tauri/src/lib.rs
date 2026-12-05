@@ -2,6 +2,7 @@ mod audio;
 mod cue;
 mod ffmpeg;
 mod library;
+mod media;
 mod models;
 mod tags;
 
@@ -18,7 +19,18 @@ pub fn run() {
             fs::create_dir_all(&app_data)?;
 
             app.manage(library::LibraryState::load(app_data.join("library.json")));
-            app.manage(audio::AudioState::new(app.handle().clone()));
+            let audio_state = audio::AudioState::new(app.handle().clone());
+            app.manage(audio_state.clone());
+
+            let media_hwnd = app
+                .get_webview_window("main")
+                .and_then(|window| window.hwnd().ok())
+                .map(|hwnd| hwnd.0 as isize);
+            app.manage(media::init(
+                app.handle().clone(),
+                media_hwnd,
+                audio_state,
+            ));
 
             // Safety net: if the webview never calls `show()` (e.g. a broken
             // frontend build), reveal the window anyway instead of leaving the
@@ -53,6 +65,8 @@ pub fn run() {
             audio::audio_seek,
             audio::audio_set_volume,
             audio::audio_stop,
+            media::media_update,
+            media::media_cover,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MoonDot");

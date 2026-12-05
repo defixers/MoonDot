@@ -60,6 +60,7 @@ src-tauri/
   src/ffmpeg.rs        可选 FFmpeg 后端：定位、时长探测、PCM 流式解码
   src/cue.rs           CUE 分轨解析（不拆文件）
   src/tags.rs          标签读写、封面处理、标签编辑数据
+  src/media.rs        Windows SMTC 系统媒体控制与全局媒体键
   src/lib.rs           Tauri Builder、插件、状态、命令注册
   capabilities/default.json  权限白名单
   tauri.conf.json      窗口、CSP、打包配置
@@ -89,6 +90,14 @@ licenses/                第三方字体许可证
 4. 前端每 250ms 调 `audio_state` 拉取位置；后端每 100ms 更新快照。
 5. 播放自然结束时后端发 `audio:ended` 一次，前端处理循环 / 下一首。
 6. 切歌通过递增 `loadToken` 丢弃过期返回，避免快速点击导致状态错乱。
+
+### 系统媒体
+
+1. `lib.rs` 在 setup 中把主窗口 HWND 交给 `media.rs`；SMTC 对象与事件监听都活在一个独立的 `moondot-media` 线程里。
+2. 前端在曲目/播放状态变化时调用 `media_update` 发送标题、艺术家、专辑、时长与播放状态；后端线程每 250ms 从 `AudioState` 快照补齐进度，即使窗口最小化也能更新时间轴。
+3. 封面单独通过 `media_cover` 传递 data URL：后端解码后写入内存流，再用 `DisplayUpdater.SetThumbnail` 设置，避免在媒体线程里重新读文件。
+4. 系统媒体按钮（键盘媒体键 / 锁屏 / 控制中心）触发 `media:control` 事件，payload 为 `play|pause|next|prev|stop|forward|rewind`；`player.ts` 复用队列逻辑处理，不另写一套播放状态。
+5. 没有当前曲目时清空 SMTC 显示，避免控制中心残留上一首信息。
 
 ### CUE 分轨
 
@@ -172,8 +181,10 @@ licenses/                第三方字体许可证
 | `audio_play` / `audio_pause` / `audio_stop` | — | `void` |
 | `audio_seek` | `position`（秒） | `void` |
 | `audio_set_volume` | `volume`（0–1） | `void` |
+| `media_update` | `update`（`MediaUpdate`） | `void` |
+| `media_cover` | `cover`（data URL 或 `null`） | `void` |
 
-事件：`library:scan-progress`（`ScanProgress`）、`audio:ended`（无载荷）。
+事件：`library:scan-progress`（`ScanProgress`）、`audio:ended`（无载荷）、`media:control`（`play\|pause\|next\|prev\|stop\|forward\|rewind`）。
 改事件名时同步改 `library.rs` / `audio.rs` 与前端监听处。
 
 ## 如何新增一个功能
@@ -215,6 +226,10 @@ licenses/                第三方字体许可证
     `163 key(Don't modify):` 注释必须保留；移除/替换封面要清空所有图片类型。
 14. **主题色与密度必须首帧生效**：新增/改名 `moondot.ui` 字段时同步改 `ui.ts` 与 `public/theme-init.js`；
     自定义主题色只写 `--accent-base` / `--accent-contrast`，其余色阶交给 `tokens.css` 的 `data-accent` 规则。
+15. **SMTC 只在 `moondot-media` 线程初始化**：`SystemMediaTransportControls` 与事件处理器不能跨线程移动；
+    更新显示时必须先 `DisplayUpdater::ClearAll()` 再 `SetType(MediaPlaybackType::Music)`，否则 Windows 会报
+    `0x80070032` 并清空标题/艺术家。系统按钮只能通过 `media:control` 事件回到前端处理，不要在 Rust 侧直接切歌。
+16. **SMTC 缩略图与元数据分开同步**：`media_cover` 在 `media_update` 之后发送；`ClearAll()` 会同时清掉缩略图，清空封面时必须重新设置媒体类型和当前元数据，否则控制中心会变成空白。
 
 ## 常见坑
 
@@ -236,6 +251,7 @@ licenses/                第三方字体许可证
 - **NSIS 安装包首次构建**：Tauri 会从 GitHub 下载 `nsis_tauri_utils`；网络受限时可设置 `NSIS_PATH` 指向本机 NSIS 目录。安装包默认装到 `%LOCALAPPDATA%\MoonDot`，不需要管理员权限。
 - **FFmpeg 定位**：测试 FFmpeg 回退时设置 `MOONDOT_FFMPEG` 指向 `ffmpeg.exe`；也可以把 `ffmpeg.exe` 放到应用目录。`ffmpeg::resolve()` 有进程内缓存，改环境变量后需重启应用。FFmpeg 缺失不是 bug，核心格式仍应正常播放。
 - **主题色 / 密度**：`ui.setAccent()` 只接受 `#rrggbb`，`null` 表示恢复默认；`ui.setDensity()` 只接受三个枚举值。保存后刷新页面应无闪烁，若闪烁检查 `theme-init.js`。
+- **SMTC 元数据**：`DisplayUpdater` 的 `ClearAll()` 会重置媒体类型；顺序必须是 ClearAll → SetType → MusicProperties → Update。窗口句柄必须取主窗口（`main`），不是 WebView 子窗口。
 
 ## 代码风格
 
@@ -268,6 +284,7 @@ pnpm tauri dev
 - [ ] 主题色预设/自定义、三档界面密度即时生效，重启后保持，首屏无闪烁。
 - [ ] 搜索、排序、空状态、右键菜单、弹窗、Toast 不遮挡播放条。
 - [ ] 快速连点下一首不崩、不串歌。
+- [ ] 播放时系统媒体中心显示曲名/艺术家/封面缩略图且进度更新；键盘媒体键与系统浮层能播放/暂停/切歌，最小化后仍有效。
 - [ ] `pnpm build` 的产物 gzip 体积没有明显膨胀（当前 JS 约 60KB gzip）。
 
 ## 联系与许可

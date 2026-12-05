@@ -1,6 +1,9 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
+import { listen } from '@tauri-apps/api/event'
 import { api } from '../lib/api'
+import { getCover } from '../lib/cover'
+import { isTauri } from '../lib/env'
 import { clamp } from '../lib/format'
 import type { LyricsData, RepeatMode, Track } from '../types'
 import { useUiStore } from './ui'
@@ -35,11 +38,45 @@ export const usePlayerStore = defineStore('player', () => {
   let pollBusy = false
   let loadToken = 0
   let lyricsToken = 0
+  let coverToken = 0
   let endedHandled = true
   let history: number[] = []
   let volumeTimer: number | null = null
   let initialized = false
   const lyricsCache = new Map<string, LyricsData | null>()
+
+  /**
+   * Mirror the player state into the Windows media session. The backend keeps
+   * the timeline moving from the audio snapshot; this call is mainly for
+   * metadata and play/pause transitions.
+   */
+  function syncMedia() {
+    if (!isTauri) return
+    const track = current.value
+    void api.media
+      .update({
+        hasTrack: !!track,
+        title: track ? titleFor(track) : '',
+        artist: track?.artist ?? '',
+        album: track?.album ?? '',
+        duration: duration.value || track?.duration || 0,
+        position: position.value,
+        playing: playing.value,
+      })
+      .catch(() => undefined)
+  }
+
+  /** Keep the SMTC thumbnail in sync with the current track's artwork. */
+  async function syncMediaCover(track: Track, token: number) {
+    const request = ++coverToken
+    try {
+      const cover = await getCover(track.path)
+      if (token !== loadToken || request !== coverToken) return
+      await api.media.cover(cover?.dataUrl ?? null)
+    } catch {
+      // Missing artwork is not a playback failure.
+    }
+  }
 
   function startTicker() {
     if (tickTimer !== null) return
@@ -103,6 +140,8 @@ export const usePlayerStore = defineStore('player', () => {
     error.value = null
     position.value = 0
     duration.value = track.duration > 0 ? track.duration : 0
+    syncMedia()
+    void syncMediaCover(track, token)
     try {
       await api.audio.setVolume(ui.effectiveVolume)
       const start = track.cue?.start ?? 0
@@ -127,10 +166,12 @@ export const usePlayerStore = defineStore('player', () => {
       }
       void loadLyrics(track)
       void poll()
+      syncMedia()
     } catch (cause) {
       if (token !== loadToken) return
       playing.value = false
       error.value = messageOf(cause)
+      syncMedia()
       ui.toast(`无法播放「${track.title}」：${messageOf(cause)}`, 'error', 5000)
     } finally {
       if (token === loadToken) loading.value = false
@@ -183,6 +224,7 @@ export const usePlayerStore = defineStore('player', () => {
         playing.value = false
         await poll()
         stopTicker()
+        syncMedia()
       } else {
         if (error.value) {
           await loadCurrent(true)
@@ -197,6 +239,7 @@ export const usePlayerStore = defineStore('player', () => {
         await api.audio.play()
         playing.value = true
         startTicker()
+        syncMedia()
       }
     } catch (cause) {
       ui.toast(messageOf(cause), 'error')
@@ -210,6 +253,7 @@ export const usePlayerStore = defineStore('player', () => {
     try {
       await api.audio.seek(target)
       await poll()
+      syncMedia()
     } catch (cause) {
       ui.toast(messageOf(cause), 'error')
     }
@@ -239,6 +283,7 @@ export const usePlayerStore = defineStore('player', () => {
       playing.value = false
       position.value = duration.value
       stopTicker()
+      syncMedia()
       return
     }
     if (index.value >= 0) history.push(index.value)
@@ -277,6 +322,7 @@ export const usePlayerStore = defineStore('player', () => {
     playing.value = false
     position.value = duration.value
     stopTicker()
+    syncMedia()
   }
 
   function playNextInQueue(track: Track) {
@@ -325,6 +371,7 @@ export const usePlayerStore = defineStore('player', () => {
     lyrics.value = null
     lyricsToken += 1
     history = []
+    syncMedia()
   }
 
   function setVolume(value: number) {
@@ -355,6 +402,50 @@ export const usePlayerStore = defineStore('player', () => {
     history = []
   }
 
+  function handleMediaControl(action: string) {
+    switch (action) {
+      case 'play':
+        if (current.value && !playing.value) void toggle()
+        break
+      case 'pause':
+        if (playing.value) void toggle()
+        break
+      case 'stop':
+        void stopPlayback()
+        break
+      case 'next':
+        void next()
+        break
+      case 'prev':
+        void prev()
+        break
+      case 'forward':
+        void seek(position.value + 10)
+        break
+      case 'rewind':
+        void seek(position.value - 10)
+        break
+    }
+  }
+
+  async function stopPlayback() {
+    if (!current.value) return
+    try {
+      await api.audio.pause()
+    } catch {
+      // The session may already be stopped.
+    }
+    playing.value = false
+    position.value = 0
+    try {
+      await api.audio.seek(0)
+    } catch {
+      // Ignore a race with the audio thread.
+    }
+    stopTicker()
+    syncMedia()
+  }
+
   async function initialize() {
     if (initialized) return
     initialized = true
@@ -363,6 +454,12 @@ export const usePlayerStore = defineStore('player', () => {
     } catch {
       // Audio device may be absent; the first play attempt will report it.
     }
+    if (isTauri) {
+      void listen<string>('media:control', (event) => {
+        handleMediaControl(event.payload)
+      }).catch(() => undefined)
+    }
+    syncMedia()
   }
 
   function titleFor(track: Track): string {
@@ -377,6 +474,8 @@ export const usePlayerStore = defineStore('player', () => {
     if (current.value?.id === track.id) {
       lyricsCache.delete(track.path)
       void loadLyrics(track)
+      syncMedia()
+      void syncMediaCover(track, loadToken)
     }
   }
 

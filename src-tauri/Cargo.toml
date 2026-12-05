@@ -31,6 +31,18 @@ rayon = "1"
 encoding_rs = "0.8"
 rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-all"] }
 
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Foundation",
+  "Media",
+  "Media_Playback",
+  "Storage",
+  "Storage_Streams",
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_WinRT",
+] }
+
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

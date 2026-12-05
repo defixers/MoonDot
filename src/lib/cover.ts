@@ -31,6 +31,11 @@ function loadCover(path: string): Promise<CoverData | null> {
   return request
 }
 
+/** Load cover art for the media session without mounting a component. */
+export function getCover(path: string): Promise<CoverData | null> {
+  return loadCover(path)
+}
+
 /** Drop cached art for one file (or everything) after the tags changed. */
 export function invalidateCover(path?: string) {
   if (path) {

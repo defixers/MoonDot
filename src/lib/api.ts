@@ -6,6 +6,7 @@ import type {
   EditableTags,
   LibraryData,
   LyricsData,
+  MediaUpdate,
   TagUpdate,
   Track,
 } from '../types'
@@ -54,4 +55,8 @@ export const api = {
       invoke<Track>('update_track_tags', { update }),
   },
   appInfo: () => invoke<AppInfo>('app_info'),
+  media: {
+    update: (update: MediaUpdate) => invoke<void>('media_update', { update }),
+    cover: (cover: string | null) => invoke<void>('media_cover', { cover }),
+  },
 }

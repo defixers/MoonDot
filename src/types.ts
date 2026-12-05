@@ -57,6 +57,16 @@ export interface AudioSnapshot {
   error: string | null
 }
 
+export interface MediaUpdate {
+  hasTrack: boolean
+  title: string
+  artist: string
+  album: string
+  duration: number
+  position: number
+  playing: boolean
+}
+
 export interface CoverData {
   dataUrl: string
   mime: string
