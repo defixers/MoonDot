@@ -13,17 +13,25 @@ import type { Track } from '../types'
 
 const OVERSCAN = 8
 
-const props = defineProps<{
-  tracks: Track[]
-  activeId?: string | null
-  playing: boolean
-  favorites: Set<string>
-}>()
+const props = withDefaults(
+  defineProps<{
+    tracks: Track[]
+    activeId?: string | null
+    playing: boolean
+    favorites: Set<string>
+    /** Selected track ids; only meaningful when `selectable` is true. */
+    selected?: Set<string>
+    /** Show the leading checkbox column, matching `.track-grid.is-selectable`. */
+    selectable?: boolean
+  }>(),
+  { selectable: false },
+)
 
 const emit = defineEmits<{
   play: [track: Track]
   favorite: [track: Track]
   contextmenu: [track: Track, event: MouseEvent]
+  select: [track: Track, event: MouseEvent]
 }>()
 
 const ui = useUiStore()
@@ -109,9 +117,12 @@ onUnmounted(() => {
           :active="track.id === activeId"
           :playing="playing"
           :favorite="favorites.has(track.id)"
+          :selected="selected?.has(track.id) ?? false"
+          :selectable="selectable"
           @play="emit('play', $event)"
           @favorite="emit('favorite', $event)"
           @contextmenu="(item, event) => emit('contextmenu', item, event)"
+          @select="(item, event) => emit('select', item, event)"
         />
       </div>
     </div>

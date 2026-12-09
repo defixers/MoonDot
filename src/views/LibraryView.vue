@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   ArrowUpDown,
+  Check,
   Folder,
   FolderPlus,
   Heart,
@@ -19,8 +20,10 @@ import { revealItemInDir } from '@tauri-apps/plugin-opener'
 import ContextMenu from '../components/ContextMenu.vue'
 import MoonLogo from '../components/MoonLogo.vue'
 import PlaylistPicker from '../components/PlaylistPicker.vue'
+import SelectionBar from '../components/SelectionBar.vue'
 import TrackList from '../components/TrackList.vue'
 import TrackRow from '../components/TrackRow.vue'
+import { useSelection } from '../composables/useSelection'
 import { folderLabel } from '../lib/format'
 import { clearRecent, recentDayLabel, recentEntries } from '../lib/recent'
 import { useLibraryStore } from '../stores/library'
@@ -119,6 +122,28 @@ const displayTracks = computed<Track[]>(() => {
       return list
   }
 })
+
+const selection = useSelection(() => displayTracks.value.map((track) => track.id))
+const selectedIds = computed(() => selection.selected.value)
+const selectedCount = computed(() => selection.count.value)
+const selectedTracks = computed(() =>
+  displayTracks.value.filter((track) => selection.has(track.id)),
+)
+/** The recent view is a grouped timeline; batch actions stay on the table list. */
+const selectable = computed(() => ui.view.kind !== 'recent')
+const allSelected = computed(
+  () =>
+    displayTracks.value.length > 0 &&
+    selection.count.value === displayTracks.value.length,
+)
+const allFavorite = computed(
+  () =>
+    selectedTracks.value.length > 0 &&
+    selectedTracks.value.every((track) => library.isFavorite(track.id)),
+)
+const removableSelection = computed(
+  () => ui.view.kind === 'playlist' && !!ui.view.id,
+)
 
 const title = computed(() => {
   if (ui.view.kind === 'favorites') return '我的收藏'
@@ -227,8 +252,75 @@ watch(
   () => ui.view,
   () => {
     sortKey.value = 'default'
+    selection.clear()
   },
 )
+
+watch([() => ui.search, sortKey], () => {
+  selection.clear()
+})
+
+function onSelect(track: Track, event: MouseEvent) {
+  // Checkbox clicks carry no modifiers; Shift extends from the last anchor.
+  if (event.shiftKey) selection.selectRange(track.id)
+  else selection.toggle(track.id)
+}
+
+function toggleSelectAll() {
+  if (allSelected.value) selection.clear()
+  else selection.selectAll()
+}
+
+function addSelectionToPlaylist() {
+  if (selectedTracks.value.length === 0) return
+  pickerTracks.value = [...selectedTracks.value]
+}
+
+function toggleSelectionFavorite() {
+  const ids = selectedTracks.value.map((track) => track.id)
+  library.setFavorites(ids, !allFavorite.value)
+  selection.clear()
+}
+
+function removeSelectionFromPlaylist() {
+  if (ui.view.kind !== 'playlist' || !ui.view.id) return
+  const count = selectedTracks.value.length
+  for (const track of selectedTracks.value) playlists.removeTrack(ui.view.id, track.id)
+  selection.clear()
+  ui.toast(`已从播放列表移除 ${count} 首`, 'success')
+}
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  return (
+    target.tagName === 'INPUT' ||
+    target.tagName === 'TEXTAREA' ||
+    target.tagName === 'SELECT' ||
+    target.isContentEditable
+  )
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (!selectable.value || isTypingTarget(event.target)) return
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+    if (displayTracks.value.length === 0) return
+    event.preventDefault()
+    selection.selectAll()
+    return
+  }
+  if (event.key === 'Escape' && selection.count.value > 0) {
+    event.preventDefault()
+    selection.clear()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown)
+})
 
 function onPlay(track: Track) {
   if (player.current?.id === track.id) {
@@ -448,7 +540,15 @@ async function addFolder() {
     </div>
 
     <div v-else class="table-area">
-      <div v-if="displayTracks.length > 0" class="table-head track-grid">
+      <div v-if="displayTracks.length > 0" class="table-head track-grid is-selectable">
+        <button
+          class="head-check"
+          :class="{ 'is-checked': allSelected }"
+          :title="allSelected ? '取消全选' : '全选'"
+          @click="toggleSelectAll"
+        >
+          <Check v-if="allSelected" :size="11" />
+        </button>
         <span class="head-index">#</span>
         <span>标题</span>
         <span class="track-col-album">专辑</span>
@@ -463,9 +563,12 @@ async function addFolder() {
         :active-id="player.current?.id ?? null"
         :playing="player.playing"
         :favorites="library.favoriteSet"
+        :selected="selectedIds"
+        :selectable="selectable"
         @play="onPlay"
         @favorite="toggleFavorite"
         @contextmenu="openContext"
+        @select="onSelect"
       />
 
       <div v-else class="empty-state">
@@ -511,6 +614,19 @@ async function addFolder() {
         </template>
       </div>
     </div>
+
+    <SelectionBar
+      v-if="selectedCount > 0"
+      :count="selectedCount"
+      :all-selected="allSelected"
+      :all-favorite="allFavorite"
+      :removable="removableSelection"
+      @clear="selection.clear"
+      @select-all="selection.selectAll"
+      @playlist="addSelectionToPlaylist"
+      @toggle-favorite="toggleSelectionFavorite"
+      @remove="removeSelectionFromPlaylist"
+    />
 
     <ContextMenu
       v-if="menu"
@@ -693,6 +809,27 @@ h1 {
 
 .head-index {
   text-align: center;
+}
+
+.head-check {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin: 0 auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent-contrast);
+}
+
+.head-check:hover {
+  border-color: var(--accent);
+}
+
+.head-check.is-checked {
+  border-color: var(--accent);
+  background: var(--accent);
 }
 
 .head-duration {

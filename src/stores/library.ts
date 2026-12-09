@@ -237,17 +237,34 @@ export const useLibraryStore = defineStore('library', () => {
     }
   }
 
+  function persistFavorites() {
+    try {
+      localStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites.value))
+    } catch {
+      // Ignore storage failures.
+    }
+  }
+
   function toggleFavorite(id: string) {
     if (favorites.value.includes(id)) {
       favorites.value = favorites.value.filter((favorite) => favorite !== id)
     } else {
       favorites.value = [id, ...favorites.value]
     }
-    try {
-      localStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites.value))
-    } catch {
-      // Ignore storage failures.
+    persistFavorites()
+  }
+
+  /** Apply one favourite state to many ids with a single storage write. */
+  function setFavorites(ids: string[], favorite: boolean) {
+    if (ids.length === 0) return
+    if (favorite) {
+      const additions = ids.filter((id) => !favoriteSet.value.has(id))
+      if (additions.length > 0) favorites.value = [...additions, ...favorites.value]
+    } else {
+      const target = new Set(ids)
+      favorites.value = favorites.value.filter((id) => !target.has(id))
     }
+    persistFavorites()
   }
 
   function isFavorite(id: string): boolean {
@@ -298,6 +315,7 @@ export const useLibraryStore = defineStore('library', () => {
     rebuild,
     removeFolder,
     toggleFavorite,
+    setFavorites,
     isFavorite,
     trackById,
     updateTrack,

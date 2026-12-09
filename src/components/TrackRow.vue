@@ -1,22 +1,30 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Heart, Music2, Play } from 'lucide-vue-next'
+import { Check, Heart, Music2, Play } from 'lucide-vue-next'
 import { useCover } from '../lib/cover'
 import { formatTime } from '../lib/format'
 import type { Track } from '../types'
 
-const props = defineProps<{
-  track: Track
-  index: number
-  active: boolean
-  playing: boolean
-  favorite: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    track: Track
+    index: number
+    active: boolean
+    playing: boolean
+    favorite: boolean
+    /** Row is part of the current multi-selection. */
+    selected?: boolean
+    /** Show the leading checkbox column (the list head must match). */
+    selectable?: boolean
+  }>(),
+  { selected: false, selectable: false },
+)
 
 const emit = defineEmits<{
   play: [track: Track]
   favorite: [track: Track]
   contextmenu: [track: Track, event: MouseEvent]
+  select: [track: Track, event: MouseEvent]
 }>()
 
 const coverPath = computed(() => props.track.path)
@@ -31,6 +39,15 @@ function play() {
   emit('play', props.track)
 }
 
+function onRowClick(event: MouseEvent) {
+  // Modifier clicks belong to the selection model; a plain click still plays.
+  if (props.selectable && (event.ctrlKey || event.metaKey || event.shiftKey)) {
+    emit('select', props.track, event)
+    return
+  }
+  play()
+}
+
 function onContextMenu(event: MouseEvent) {
   emit('contextmenu', props.track, event)
 }
@@ -39,11 +56,23 @@ function onContextMenu(event: MouseEvent) {
 <template>
   <div
     class="track-row track-grid"
-    :class="{ 'is-active': active }"
+    :class="{ 'is-active': active, 'is-selectable': selectable, 'is-selected': selected }"
     role="row"
-    @click="play"
+    @click="onRowClick"
     @contextmenu.prevent="onContextMenu"
   >
+    <div v-if="selectable" class="select-cell">
+      <button
+        class="row-check"
+        :class="{ 'is-checked': selected }"
+        :title="selected ? '取消选择' : '选择'"
+        :aria-pressed="selected"
+        @click.stop="emit('select', track, $event)"
+      >
+        <Check v-if="selected" :size="12" />
+      </button>
+    </div>
+
     <div class="index-cell track-col-index">
       <span v-if="active && playing" class="equalizer" aria-hidden="true">
         <i /><i /><i />
@@ -106,6 +135,50 @@ function onContextMenu(event: MouseEvent) {
 
 .track-row.is-active {
   background: var(--accent-softer);
+}
+
+.track-row.is-selected {
+  background: var(--accent-soft);
+}
+
+.track-row.is-selected .track-title {
+  color: var(--accent-strong);
+}
+
+.select-cell {
+  display: grid;
+  place-items: center;
+}
+
+.row-check {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--accent-contrast);
+  opacity: 0;
+  transition:
+    opacity var(--duration-fast) var(--ease),
+    background var(--duration-fast) var(--ease),
+    border-color var(--duration-fast) var(--ease);
+}
+
+.track-row:hover .row-check,
+.track-row.is-selected .row-check {
+  opacity: 1;
+}
+
+.row-check:hover {
+  border-color: var(--accent);
+}
+
+.row-check.is-checked {
+  border-color: var(--accent);
+  background: var(--accent);
+  opacity: 1;
 }
 
 .track-row.is-active .track-title {
