@@ -21,7 +21,7 @@ use crate::models::{
     CoverData, CueInfo, EditableTags, LibraryData, LyricsData, ScanProgress, TagUpdate, Track,
     AUDIO_EXTENSIONS,
 };
-const CACHE_VERSION: u32 = 3;
+const CACHE_VERSION: u32 = 4;
 const MAX_COVER_BYTES: usize = 8 * 1024 * 1024;
 const UNKNOWN_ARTIST: &str = "未知艺术家";
 const UNKNOWN_ALBUM: &str = "未知专辑";
@@ -70,11 +70,38 @@ fn backup_path(cache_path: &Path) -> PathBuf {
 fn read_cache(path: &Path) -> Option<LibraryData> {
     let bytes = fs::read(path).ok()?;
     let data: LibraryData = serde_json::from_slice(&bytes).ok()?;
-    if data.version == CACHE_VERSION {
-        Some(data)
-    } else {
-        None
+    migrate_cache(data)
+}
+
+/// Upgrade the one older schema we can still read. `cue_mtimes` arrived in v4;
+/// v3 data is otherwise identical, so its tracks stay usable after a rescan.
+fn migrate_cache(mut data: LibraryData) -> Option<LibraryData> {
+    match data.version {
+        CACHE_VERSION => Some(data),
+        3 => {
+            data.version = CACHE_VERSION;
+            data.cue_mtimes.clear();
+            Some(data)
+        }
+        _ => None,
     }
+}
+
+/// Lower-case path used as a cache key; Windows paths are case-insensitive.
+fn path_key(path: &Path) -> String {
+    path.to_string_lossy().to_lowercase()
+}
+
+fn modified_secs(meta: &fs::Metadata) -> u64 {
+    meta.modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn file_mtime_secs(path: &Path) -> u64 {
+    path.metadata().map(|meta| modified_secs(&meta)).unwrap_or(0)
 }
 
 fn now_secs() -> u64 {
@@ -262,6 +289,8 @@ fn discover_cue_files(folders: &[String], excluded: &[String]) -> Vec<(PathBuf, 
 struct CueGroup {
     cue_path: PathBuf,
     folder: String,
+    /// Modification time of the sheet; unchanged sheets reuse their tracks.
+    modified: u64,
     sheet: cue::CueSheet,
 }
 
@@ -276,125 +305,194 @@ fn parse_cue_files(files: &[(PathBuf, String)]) -> Vec<CueGroup> {
             Some(CueGroup {
                 cue_path: path.clone(),
                 folder: folder.clone(),
+                modified: file_mtime_secs(path),
                 sheet,
             })
         })
         .collect()
 }
 
-/// Turn parsed CUE sheets into virtual tracks and return the audio paths they
-/// consume, so the plain file scan does not add duplicate whole-album rows.
-fn build_cue_tracks(groups: &[CueGroup]) -> (Vec<Track>, HashSet<String>) {
-    let mut cache: HashMap<String, Track> = HashMap::new();
+/// A cached track can be reused only while its file still has the same size and
+/// whole-second modification time. Tag edits rewrite both values, so edited
+/// files always go back through `read_track`.
+fn track_file_unchanged(track: &Track) -> bool {
+    Path::new(&track.path)
+        .metadata()
+        .ok()
+        .map(|meta| meta.len() == track.size && modified_secs(&meta) == track.modified)
+        .unwrap_or(false)
+}
+
+/// Rebuild the virtual tracks of one CUE sheet, reusing one `read_track` result
+/// per referenced audio file.
+fn cue_group_tracks(
+    group: &CueGroup,
+    cache: &mut HashMap<String, Track>,
+) -> (Vec<Track>, HashSet<String>) {
+    let cue_path = group.cue_path.to_string_lossy().to_string();
     let mut tracks = Vec::new();
     let mut referenced = HashSet::new();
+    let mut by_file: HashMap<PathBuf, Vec<&cue::CueEntry>> = HashMap::new();
+    for entry in &group.sheet.entries {
+        by_file.entry(entry.audio_path.clone()).or_default().push(entry);
+    }
 
-    for group in groups {
-        let cue_path = group.cue_path.to_string_lossy().to_string();
-        let mut by_file: HashMap<PathBuf, Vec<&cue::CueEntry>> = HashMap::new();
-        for entry in &group.sheet.entries {
-            by_file.entry(entry.audio_path.clone()).or_default().push(entry);
+    for (audio_path, mut entries) in by_file {
+        if !audio_path.is_file() {
+            continue;
         }
+        entries.sort_by(|a, b| {
+            a.start
+                .partial_cmp(&b.start)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
 
-        for (audio_path, mut entries) in by_file {
-            if !audio_path.is_file() {
+        let key = path_key(&audio_path);
+        let base = cache
+            .entry(key.clone())
+            .or_insert_with(|| read_track(&audio_path, &group.folder));
+        let full_duration = base.duration;
+
+        for (position, entry) in entries.iter().enumerate() {
+            if full_duration > 0.0 && entry.start >= full_duration - 0.01 {
                 continue;
             }
-            entries.sort_by(|a, b| {
-                a.start
-                    .partial_cmp(&b.start)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
-
-            let key = audio_path.to_string_lossy().to_lowercase();
-            let base = cache
-                .entry(key.clone())
-                .or_insert_with(|| read_track(&audio_path, &group.folder));
-            let full_duration = base.duration;
-
-            for (position, entry) in entries.iter().enumerate() {
-                if full_duration > 0.0 && entry.start >= full_duration - 0.01 {
-                    continue;
-                }
-                if position > 0 && (entry.start - entries[position - 1].start).abs() < 0.01 {
-                    continue;
-                }
-
-                let end = entries
-                    .get(position + 1)
-                    .map(|next| next.start)
-                    .filter(|end| *end > entry.start + 0.01)
-                    .unwrap_or(full_duration.max(0.0));
-                let duration = if end > entry.start {
-                    end - entry.start
-                } else {
-                    0.0
-                };
-                let title = if !entry.title.trim().is_empty() {
-                    entry.title.trim().to_string()
-                } else if entries.len() > 1 {
-                    format!("曲目 {:02}", entry.number)
-                } else {
-                    base.title.clone()
-                };
-                let artist = if !entry.performer.trim().is_empty() {
-                    entry.performer.trim().to_string()
-                } else if !group.sheet.performer.trim().is_empty() {
-                    group.sheet.performer.trim().to_string()
-                } else {
-                    base.artist.clone()
-                };
-                let album = if !group.sheet.title.trim().is_empty() {
-                    group.sheet.title.trim().to_string()
-                } else {
-                    base.album.clone()
-                };
-                let album_artist = if !group.sheet.performer.trim().is_empty() {
-                    Some(group.sheet.performer.trim().to_string())
-                } else {
-                    base.album_artist.clone()
-                };
-
-                tracks.push(Track {
-                    id: format!("{}#cue={:.3}", base.path, entry.start),
-                    path: base.path.clone(),
-                    folder: group.folder.clone(),
-                    title,
-                    artist,
-                    album,
-                    album_artist,
-                    genre: group.sheet.genre.clone().or_else(|| base.genre.clone()),
-                    year: group.sheet.year.or(base.year),
-                    track_no: if entry.number > 0 {
-                        Some(entry.number)
-                    } else {
-                        base.track_no
-                    },
-                    track_total: base.track_total,
-                    disc_no: base.disc_no,
-                    disc_total: base.disc_total,
-                    comment: base.comment.clone(),
-                    duration,
-                    sample_rate: base.sample_rate,
-                    bit_depth: base.bit_depth,
-                    bitrate: base.bitrate,
-                    channels: base.channels,
-                    format: base.format.clone(),
-                    lossless: base.lossless,
-                    size: base.size,
-                    modified: base.modified,
-                    cue: Some(CueInfo {
-                        cue_path: cue_path.clone(),
-                        start: entry.start,
-                        end,
-                    }),
-                });
-                referenced.insert(key.clone());
+            if position > 0 && (entry.start - entries[position - 1].start).abs() < 0.01 {
+                continue;
             }
+
+            let end = entries
+                .get(position + 1)
+                .map(|next| next.start)
+                .filter(|end| *end > entry.start + 0.01)
+                .unwrap_or(full_duration.max(0.0));
+            let duration = if end > entry.start {
+                end - entry.start
+            } else {
+                0.0
+            };
+            let title = if !entry.title.trim().is_empty() {
+                entry.title.trim().to_string()
+            } else if entries.len() > 1 {
+                format!("曲目 {:02}", entry.number)
+            } else {
+                base.title.clone()
+            };
+            let artist = if !entry.performer.trim().is_empty() {
+                entry.performer.trim().to_string()
+            } else if !group.sheet.performer.trim().is_empty() {
+                group.sheet.performer.trim().to_string()
+            } else {
+                base.artist.clone()
+            };
+            let album = if !group.sheet.title.trim().is_empty() {
+                group.sheet.title.trim().to_string()
+            } else {
+                base.album.clone()
+            };
+            let album_artist = if !group.sheet.performer.trim().is_empty() {
+                Some(group.sheet.performer.trim().to_string())
+            } else {
+                base.album_artist.clone()
+            };
+
+            tracks.push(Track {
+                id: format!("{}#cue={:.3}", base.path, entry.start),
+                path: base.path.clone(),
+                folder: group.folder.clone(),
+                title,
+                artist,
+                album,
+                album_artist,
+                genre: group.sheet.genre.clone().or_else(|| base.genre.clone()),
+                year: group.sheet.year.or(base.year),
+                track_no: if entry.number > 0 {
+                    Some(entry.number)
+                } else {
+                    base.track_no
+                },
+                track_total: base.track_total,
+                disc_no: base.disc_no,
+                disc_total: base.disc_total,
+                comment: base.comment.clone(),
+                duration,
+                sample_rate: base.sample_rate,
+                bit_depth: base.bit_depth,
+                bitrate: base.bitrate,
+                channels: base.channels,
+                format: base.format.clone(),
+                lossless: base.lossless,
+                size: base.size,
+                modified: base.modified,
+                cue: Some(CueInfo {
+                    cue_path: cue_path.clone(),
+                    start: entry.start,
+                    end,
+                }),
+            });
+            referenced.insert(key.clone());
         }
     }
 
     (tracks, referenced)
+}
+
+/// Turn parsed CUE sheets into virtual tracks and return the audio paths they
+/// consume, so the plain file scan does not add duplicate whole-album rows.
+///
+/// When `force` is false a sheet is reused from the cache if its modification
+/// time and every referenced audio file are unchanged, without reading audio.
+fn build_cue_tracks(
+    groups: &[CueGroup],
+    cached: &[Track],
+    cached_mtimes: &HashMap<String, u64>,
+    force: bool,
+) -> (Vec<Track>, HashSet<String>, HashMap<String, u64>, usize) {
+    let mut cached_by_sheet: HashMap<String, Vec<Track>> = HashMap::new();
+    if !force {
+        for track in cached {
+            if let Some(cue) = &track.cue {
+                cached_by_sheet
+                    .entry(cue.cue_path.to_lowercase())
+                    .or_default()
+                    .push(track.clone());
+            }
+        }
+    }
+
+    let mut cache: HashMap<String, Track> = HashMap::new();
+    let mut tracks = Vec::new();
+    let mut referenced = HashSet::new();
+    let mut mtimes = HashMap::new();
+    let mut reused = 0usize;
+
+    for group in groups {
+        let sheet_key = path_key(&group.cue_path);
+        let reusable = !force
+            && cached_mtimes.get(&sheet_key) == Some(&group.modified)
+            && cached_by_sheet
+                .get(&sheet_key)
+                .map(|rows| !rows.is_empty() && rows.iter().all(track_file_unchanged))
+                .unwrap_or(false);
+        if reusable {
+            if let Some(rows) = cached_by_sheet.get(&sheet_key) {
+                reused += rows.len();
+                tracks.extend(rows.iter().cloned());
+                for entry in &group.sheet.entries {
+                    referenced.insert(path_key(&entry.audio_path));
+                }
+                mtimes.insert(sheet_key, group.modified);
+                continue;
+            }
+        }
+
+        let (group_tracks, group_referenced) = cue_group_tracks(group, &mut cache);
+        tracks.extend(group_tracks);
+        referenced.extend(group_referenced);
+        mtimes.insert(sheet_key, group.modified);
+    }
+
+    (tracks, referenced, mtimes, reused)
 }
 
 fn read_track(path: &Path, folder: &str) -> Track {
@@ -435,12 +533,7 @@ fn read_track(path: &Path, folder: &str) -> Track {
 
     if let Ok(meta) = path.metadata() {
         track.size = meta.len();
-        track.modified = meta
-            .modified()
-            .ok()
-            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        track.modified = modified_secs(&meta);
     }
 
     if let Ok(tagged) = lofty::read_from_path(path) {
@@ -539,11 +632,22 @@ fn discover_folders(folders: &[String], excluded: &[String]) -> Vec<String> {
     result
 }
 
+/// Clone a cached plain track when the file on disk is still identical.
+fn cached_track_for(cached: &HashMap<String, Track>, path: &Path) -> Option<Track> {
+    cached
+        .get(&path_key(path))
+        .filter(|track| track_file_unchanged(track))
+        .cloned()
+}
+
 async fn scan_folders(
     app: &AppHandle,
     folders: &[String],
     excluded: &[String],
-) -> Result<(Vec<Track>, Vec<String>), String> {
+    cached_tracks: &[Track],
+    cached_cue_mtimes: &HashMap<String, u64>,
+    force: bool,
+) -> Result<(Vec<Track>, Vec<String>, HashMap<String, u64>), String> {
     // Quick validation: at least one folder has to be usable.
     let usable: Vec<String> = folders
         .iter()
@@ -556,10 +660,11 @@ async fn scan_folders(
 
     let cue_files = discover_cue_files(&usable, excluded);
     let cue_groups = parse_cue_files(&cue_files);
-    let (cue_tracks, referenced) = build_cue_tracks(&cue_groups);
+    let (cue_tracks, referenced, cue_mtimes, cue_reused) =
+        build_cue_tracks(&cue_groups, cached_tracks, cached_cue_mtimes, force);
     let files: Vec<(PathBuf, String)> = discover_files(&usable, excluded)
         .into_iter()
-        .filter(|(path, _)| !referenced.contains(&path.to_string_lossy().to_lowercase()))
+        .filter(|(path, _)| !referenced.contains(&path_key(path)))
         .collect();
     let total = files.len();
     let _ = app.emit(
@@ -567,16 +672,38 @@ async fn scan_folders(
         ScanProgress {
             scanned: 0,
             total,
+            reused: cue_reused,
             folder: usable.first().cloned().unwrap_or_default(),
             phase: "scanning",
         },
     );
 
+    let cached_plain: HashMap<String, Track> = if force {
+        HashMap::new()
+    } else {
+        cached_tracks
+            .iter()
+            .filter(|track| track.cue.is_none())
+            .map(|track| (path_key(Path::new(&track.path)), track.clone()))
+            .collect()
+    };
     let scanned = AtomicUsize::new(0);
+    let reused = AtomicUsize::new(cue_reused);
     let mut tracks: Vec<Track> = files
         .par_iter()
         .map(|(path, folder)| {
-            let track = read_track(path, folder);
+            let (track, was_reused) = match cached_track_for(&cached_plain, path) {
+                Some(mut track) => {
+                    // The folder comes from the fresh walk so a cache written
+                    // by an older build is repaired on the way through.
+                    track.folder = folder.clone();
+                    (track, true)
+                }
+                None => (read_track(path, folder), false),
+            };
+            if was_reused {
+                reused.fetch_add(1, Ordering::Relaxed);
+            }
             let done = scanned.fetch_add(1, Ordering::Relaxed) + 1;
             if done % 25 == 0 || done == total {
                 let _ = app.emit(
@@ -584,6 +711,7 @@ async fn scan_folders(
                     ScanProgress {
                         scanned: done,
                         total,
+                        reused: reused.load(Ordering::Relaxed),
                         folder: folder.clone(),
                         phase: "scanning",
                     },
@@ -600,12 +728,13 @@ async fn scan_folders(
         ScanProgress {
             scanned: total,
             total,
+            reused: reused.load(Ordering::Relaxed),
             folder: usable.first().cloned().unwrap_or_default(),
             phase: "done",
         },
     );
     let folder_paths = discover_folders(&usable, excluded);
-    Ok((tracks, folder_paths))
+    Ok((tracks, folder_paths, cue_mtimes))
 }
 
 fn sort_tracks(tracks: &mut [Track]) {
@@ -626,9 +755,11 @@ fn commit(
     mut data: LibraryData,
     tracks: Vec<Track>,
     folder_paths: Vec<String>,
+    cue_mtimes: HashMap<String, u64>,
 ) -> LibraryData {
     data.tracks = tracks;
     data.folder_paths = folder_paths;
+    data.cue_mtimes = cue_mtimes;
     data.scanned_at = now_secs();
     sort_tracks(&mut data.tracks);
     *state.data.lock().unwrap() = data.clone();
@@ -668,9 +799,16 @@ pub async fn add_library_folder(
         .retain(|excluded| !is_within(excluded, &folder) && !is_within(&folder, excluded));
     data.version = CACHE_VERSION;
 
-    let (tracks, folder_paths) =
-        scan_folders(&app, &data.folders, &data.excluded_folders).await?;
-    Ok(commit(&state, data, tracks, folder_paths))
+    let (tracks, folder_paths, cue_mtimes) = scan_folders(
+        &app,
+        &data.folders,
+        &data.excluded_folders,
+        &data.tracks,
+        &data.cue_mtimes,
+        false,
+    )
+    .await?;
+    Ok(commit(&state, data, tracks, folder_paths, cue_mtimes))
 }
 
 #[tauri::command]
@@ -682,9 +820,16 @@ pub async fn rescan_library(
     if data.folders.is_empty() {
         return Ok(data);
     }
-    let (tracks, folder_paths) =
-        scan_folders(&app, &data.folders, &data.excluded_folders).await?;
-    Ok(commit(&state, data, tracks, folder_paths))
+    let (tracks, folder_paths, cue_mtimes) = scan_folders(
+        &app,
+        &data.folders,
+        &data.excluded_folders,
+        &data.tracks,
+        &data.cue_mtimes,
+        false,
+    )
+    .await?;
+    Ok(commit(&state, data, tracks, folder_paths, cue_mtimes))
 }
 
 #[tauri::command]
@@ -728,6 +873,12 @@ pub async fn remove_library_folder(
         .retain(|track| !is_within(&track.folder, &folder) && !is_within(&track.path, &folder));
     data.folder_paths
         .retain(|path| !is_within(path, &folder));
+    // Drop cached sheet mtimes for paths that no longer belong to the library;
+    // keeping them would let a re-added folder skip a needed reparse.
+    data.cue_mtimes.retain(|path, _| {
+        data.folders.iter().any(|root| is_within(path, root))
+            && !is_excluded(Path::new(path), &data.excluded_folders)
+    });
     data.scanned_at = now_secs();
     *state.data.lock().unwrap() = data.clone();
     save_cache_async(&state, &data);
@@ -736,6 +887,7 @@ pub async fn remove_library_folder(
         ScanProgress {
             scanned: 0,
             total: 0,
+            reused: 0,
             folder,
             phase: "done",
         },
@@ -1105,5 +1257,156 @@ mod tests {
         let data = state.data.lock().unwrap();
         assert_eq!(data.version, CACHE_VERSION);
         assert!(data.tracks.is_empty());
+    }
+
+    #[test]
+    fn version_three_cache_migrates_instead_of_rebuilding() {
+        let dir = temp_dir("cache-v3");
+        let cache = dir.join("library.json");
+        let value = serde_json::json!({
+            "version": 3,
+            "folders": [dir.to_string_lossy()],
+            "folderPaths": [],
+            "excludedFolders": [],
+            "tracks": [],
+            "scannedAt": 9
+        });
+        fs::write(&cache, serde_json::to_vec(&value).unwrap()).unwrap();
+
+        let state = LibraryState::load(cache);
+        let data = state.data.lock().unwrap();
+        assert_eq!(data.version, CACHE_VERSION);
+        assert_eq!(data.scanned_at, 9);
+        assert!(data.cue_mtimes.is_empty());
+    }
+
+    fn sample_track(path: &Path, title: &str, cue: Option<CueInfo>) -> Track {
+        let (size, modified) = path
+            .metadata()
+            .map(|meta| (meta.len(), modified_secs(&meta)))
+            .unwrap_or((0, 0));
+        Track {
+            id: match &cue {
+                Some(cue) => format!("{}#cue={:.3}", path.to_string_lossy(), cue.start),
+                None => path.to_string_lossy().to_string(),
+            },
+            path: path.to_string_lossy().to_string(),
+            folder: path
+                .parent()
+                .map(|parent| parent.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            title: title.to_string(),
+            artist: "测试歌手".to_string(),
+            album: "测试专辑".to_string(),
+            album_artist: None,
+            genre: None,
+            year: None,
+            track_no: Some(1),
+            track_total: None,
+            disc_no: None,
+            disc_total: None,
+            comment: None,
+            duration: 100.0,
+            sample_rate: None,
+            bit_depth: None,
+            bitrate: None,
+            channels: None,
+            format: "MP3".to_string(),
+            lossless: false,
+            size,
+            modified,
+            cue,
+        }
+    }
+
+    fn sample_cue_group(dir: &Path, audio: &Path, modified: u64) -> CueGroup {
+        CueGroup {
+            cue_path: dir.join("album.cue"),
+            folder: dir.to_string_lossy().to_string(),
+            modified,
+            sheet: cue::CueSheet {
+                title: "新专辑".to_string(),
+                performer: "新歌手".to_string(),
+                year: Some(2024),
+                genre: None,
+                entries: vec![cue::CueEntry {
+                    audio_path: audio.to_path_buf(),
+                    number: 1,
+                    title: "新标题".to_string(),
+                    performer: String::new(),
+                    start: 0.0,
+                }],
+            },
+        }
+    }
+
+    #[test]
+    fn plain_track_is_reused_only_while_file_is_unchanged() {
+        let dir = temp_dir("incremental-plain");
+        let file = dir.join("song.mp3");
+        fs::write(&file, b"abc").unwrap();
+        let mut cached = HashMap::new();
+        cached.insert(path_key(&file), sample_track(&file, "缓存标题", None));
+        assert_eq!(
+            cached_track_for(&cached, &file).map(|track| track.title),
+            Some("缓存标题".to_string())
+        );
+
+        // Appending bytes changes the size, so the cache must not be reused.
+        fs::write(&file, b"abcdef").unwrap();
+        assert!(cached_track_for(&cached, &file).is_none());
+    }
+
+    #[test]
+    fn cue_tracks_are_reused_when_sheet_is_unchanged() {
+        let dir = temp_dir("incremental-cue-reuse");
+        let audio = dir.join("album.flac");
+        fs::write(&audio, b"audio").unwrap();
+        let group = sample_cue_group(&dir, &audio, 100);
+        let cached = sample_track(
+            &audio,
+            "缓存里的标题",
+            Some(CueInfo {
+                cue_path: group.cue_path.to_string_lossy().to_string(),
+                start: 0.0,
+                end: 100.0,
+            }),
+        );
+        let mut mtimes = HashMap::new();
+        mtimes.insert(path_key(&group.cue_path), 100);
+
+        let (tracks, referenced, next_mtimes, reused) =
+            build_cue_tracks(&[group], &[cached], &mtimes, false);
+        assert_eq!(reused, 1);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].title, "缓存里的标题");
+        assert!(referenced.contains(&path_key(&audio)));
+        assert_eq!(next_mtimes.get(&path_key(&dir.join("album.cue"))), Some(&100));
+    }
+
+    #[test]
+    fn cue_tracks_are_rebuilt_when_sheet_changes() {
+        let dir = temp_dir("incremental-cue-rebuild");
+        let audio = dir.join("album.flac");
+        fs::write(&audio, b"audio").unwrap();
+        let group = sample_cue_group(&dir, &audio, 200);
+        let cached = sample_track(
+            &audio,
+            "缓存里的标题",
+            Some(CueInfo {
+                cue_path: group.cue_path.to_string_lossy().to_string(),
+                start: 0.0,
+                end: 100.0,
+            }),
+        );
+        let mut mtimes = HashMap::new();
+        mtimes.insert(path_key(&group.cue_path), 100);
+
+        let (tracks, _referenced, next_mtimes, reused) =
+            build_cue_tracks(&[group], &[cached], &mtimes, false);
+        assert_eq!(reused, 0);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].title, "新标题");
+        assert_eq!(next_mtimes.get(&path_key(&dir.join("album.cue"))), Some(&200));
     }
 }

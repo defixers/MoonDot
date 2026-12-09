@@ -3,6 +3,8 @@
 //! Everything here is serialised straight to the Vue layer, so field names use
 //! `camelCase` on the wire while staying idiomatic Rust in the backend.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 /// File extensions MoonDot will index. Playback support is a subset of this
@@ -92,6 +94,11 @@ pub struct LibraryData {
     /// Subtrees explicitly removed from the library; future scans skip them.
     #[serde(default)]
     pub excluded_folders: Vec<String>,
+    /// Modification time (seconds) of every parsed `.cue` sheet, keyed by its
+    /// lower-case path. An incremental rescan reuses a sheet's virtual tracks
+    /// while this value and the referenced audio files are unchanged.
+    #[serde(default)]
+    pub cue_mtimes: HashMap<String, u64>,
     pub tracks: Vec<Track>,
     pub scanned_at: u64,
 }
@@ -99,10 +106,11 @@ pub struct LibraryData {
 impl Default for LibraryData {
     fn default() -> Self {
         Self {
-            version: 3,
+            version: 4,
             folders: Vec::new(),
             folder_paths: Vec::new(),
             excluded_folders: Vec::new(),
+            cue_mtimes: HashMap::new(),
             tracks: Vec::new(),
             scanned_at: 0,
         }
@@ -170,6 +178,10 @@ pub enum CoverUpdate {
 pub struct ScanProgress {
     pub scanned: usize,
     pub total: usize,
+    /// Tracks already served from the index cache during this scan, so the UI
+    /// can tell a fast incremental pass from a slow first scan.
+    #[serde(default)]
+    pub reused: usize,
     /// Folder currently being scanned.
     pub folder: String,
     /// `scanning` or `done`.

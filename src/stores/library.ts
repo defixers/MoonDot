@@ -21,7 +21,7 @@ function readFavorites(): string[] {
 }
 
 function emptyLibrary(): LibraryData {
-  return { version: 3, folders: [], tracks: [], scannedAt: 0 }
+  return { version: 4, folders: [], tracks: [], scannedAt: 0 }
 }
 
 function messageOf(error: unknown): string {
@@ -170,6 +170,7 @@ export const useLibraryStore = defineStore('library', () => {
       total: 0,
       folder: '',
       phase: 'scanning',
+      reused: 0,
     }
     try {
       const next = await task()

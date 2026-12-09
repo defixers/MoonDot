@@ -38,6 +38,8 @@ export interface LibraryData {
   folders: string[]
   folderPaths?: string[]
   excludedFolders?: string[]
+  /** Lower-case `.cue` path → modification time (seconds); incremental-scan state. */
+  cueMtimes?: Record<string, number>
   tracks: Track[]
   scannedAt: number
 }
@@ -47,6 +49,8 @@ export interface ScanProgress {
   total: number
   folder: string
   phase: 'scanning' | 'done'
+  /** Tracks served from the index cache instead of being freshly parsed. */
+  reused: number
 }
 
 export interface AudioSnapshot {

@@ -339,7 +339,13 @@ async function addFolder() {
           <span>
             正在扫描{{ scanFolder ? ` · ${scanFolder}` : '' }}
             <template v-if="library.scanProgress?.total">
-              （{{ library.scanProgress.scanned }} / {{ library.scanProgress.total }}）
+              （{{ library.scanProgress.scanned }} / {{ library.scanProgress.total
+              }}<template v-if="library.scanProgress.reused">
+                · 复用 {{ library.scanProgress.reused }} 首</template
+              >）
+            </template>
+            <template v-else-if="library.scanProgress?.reused">
+              （复用 {{ library.scanProgress.reused }} 首）
             </template>
           </span>
         </div>

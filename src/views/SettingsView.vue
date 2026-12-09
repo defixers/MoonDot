@@ -203,7 +203,11 @@ async function removeFolder(folder: string) {
 
           <div v-if="library.scanning" class="scan-line">
             <LoaderCircle :size="14" class="spin" />
-            <span>正在扫描… {{ library.scanPercent }}%</span>
+            <span>
+              正在扫描… {{ library.scanPercent }}%<template v-if="library.scanProgress?.reused">
+                · 复用 {{ library.scanProgress.reused }} 首</template
+              >
+            </span>
             <div class="scan-bar">
               <span :style="{ width: `${library.scanPercent}%` }" />
             </div>
