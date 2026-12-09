@@ -54,11 +54,11 @@ T0.1 → T1.1 → T1.2 → T1.3 → T1.4 → T2.1 → T2.2 → T2.3 → T3.2 →
 | T4.1 | 播放队列抽屉 | M4 | 1.75d | T2.5 | 完成（12-09） |
 | T4.2 | 播放现场持久化与恢复 | M4 | 1.5d | T4.1 | 完成（12-09） |
 | T4.3 | M4 验收 | M4 | 0.5d | T4.2 | 完成（12-09） |
-| T5.1 | P1 取舍（F6/F7/F9） | M5 | 0.5d | T4.3 | 待开始 |
-| T5.2 | 交互打磨：键盘 / 焦点 / 空状态 / 减少动效 | M5 | 1d | T5.1 | 待开始 |
-| T5.3 | 体积与性能回归 | M5 | 0.5d | T5.2 | 待开始 |
-| T5.4 | README / CLAUDE.md / CHANGELOG / 截图 | M5 | 1d | T5.3 | 待开始 |
-| T5.5 | 版本号、构建、手测、tag 与发布检查 | M5 | 1d | T5.4 | 待开始 |
+| T5.1 | P1 取舍（F6/F7/F9） | M5 | 0.5d | T4.3 | 完成（12-09） |
+| T5.2 | 交互打磨：键盘 / 焦点 / 空状态 / 减少动效 | M5 | 1d | T5.1 | 完成（12-09） |
+| T5.3 | 体积与性能回归 | M5 | 0.5d | T5.2 | 完成（12-09） |
+| T5.4 | README / CLAUDE.md / CHANGELOG / 截图 | M5 | 1d | T5.3 | 完成（12-09，截图待人工更新） |
+| T5.5 | 版本号、构建、手测、tag 与发布检查 | M5 | 1d | T5.4 | 完成（12-09，0.1.0 回归与截图待人工） |
 
 ## 3. 任务详情
 
@@ -247,6 +247,8 @@ T0.1 → T1.1 → T1.2 → T1.3 → T1.4 → T2.1 → T2.2 → T2.3 → T3.2 →
 > 2026-12-09 M4 已完成（T4.1–T4.3，用户「写M4」确认后实施）：`7d59167`（播放队列抽屉）、`85a98e8`（播放现场恢复）两个功能提交 + 验收文档提交；`pnpm build` 通过，JS 240.49 kB / gzip 79.52 kB；队列与续播的桌面 GUI 交互验收项未手测，记录见 §5。下一步是 M5（T5.1），等用户确认后开工。
 
 > 2026-12-09 M5 已开工（T5.1 取舍，用户「M5开始吧」确认后实施）：P1 三项（F6 歌单拖动排序、F7 拖放导入、F9 全局搜索）不进入 0.2.0，转入 0.3.0；0.2.x 只做缺陷修复与小型体验补丁。理由见 ROADMAP §2.2 与 §5 变更记录。
+>
+> 2026-12-09 M5 已完成（T5.1–T5.5，用户「M5开始吧」确认后实施）：P1 取舍、交互打磨、体积 / 启动 / 内存实测、README / CHANGELOG / RELEASING / CLAUDE 文档、版本号 0.2.0 与 NSIS 安装包均在本地完成；`0.1.0 回归` 与 `docs/screenshots` 更新仍需人工在桌面环境完成，详见 §5。
 
 ## 5. 变更记录
 
@@ -297,3 +299,12 @@ T0.1 → T1.1 → T1.2 → T1.3 → T1.4 → T2.1 → T2.2 → T2.3 → T3.2 →
 
 - 决定：P1 三项（F6 歌单曲目拖动排序、F7 拖入文件夹 / 文件、F9 全局搜索）**不进入 0.2.0**，转入 0.3.0 清单（ROADMAP §9）。
 - 理由：P0 六项已完成，0.2.0 范围已冻结；三项都是新增功能而非计划内缺口，F6 的列表内拖动与 F9 的跨库结果页会显著扩大回归面，而 0.2.x 只做缺陷修复与小型体验补丁。据此 ROADMAP §2.2 / §3 已补充 2026-12-09 决定说明。
+
+### 2026-12-09 M5 完成（T5.1–T5.5）
+
+- 提交：`19ea15f docs: 记录 0.2.0 P1 取舍决定`（T5.1）、`0ba4450 feat: 完善键盘操作与窄窗口布局`（T5.2）、`docs: 记录 0.2.0 实测数据并更新发布文档`（T5.3 / T5.4）、`chore: release v0.2.0`（T5.5，版本号 + 最终文档）。
+- T5.2 交互打磨：`TrackRow` 行内「播放 / 收藏」按钮改为 `:focus-within` 可见并支持键盘；`QueuePanel` 当前曲目 / 待播 / 历史行可用 Tab + Enter / 空格操作；`AlbumView` / `ArtistView` 窄窗口头部换行、封面缩小；`PlaylistPicker` 新建输入框自动聚焦。审计确认专辑 / 艺术家卡片是原生按钮，全局 `:focus-visible` 焦点环与 `prefers-reduced-motion` 已在 `base.css` 生效；BaseModal / PlaylistPicker / ContextMenu 均支持 Esc，批量编辑进度中拒绝关闭。
+- T5.3 体积与性能（release 构建实测）：前端 `pnpm build` 1836 modules，JS 240.72 kB / gzip 79.54 kB、CSS 189.61 kB / gzip 59.89 kB（0.1.0 为 JS gzip 65.95 kB，约 +20.6%）；便携 `moondot.exe` 11.96 MB，NSIS 安装包 6.76 MiB。冷启动到窗口约 123 ms、再次启动约 102 ms，安装版首次约 178 ms；主进程常驻内存约 37 MB（WebView2 子进程另计）。测量脚本与结果保存在 `src-tauri/target/tmp-bench/`（构建产物，不提交）。
+- T5.4 文档：`README.md`（0.2.0 功能 / 数据说明 / 路线图 / 构建产物 / 下载链接）、`docs/PORTABLE-README.txt`（0.2.0 与批量编辑备份提示）、`CHANGELOG.md`（`[0.2.0] - 2026-12-09` + Added + 实测 Notes）、`docs/RELEASING.md`（0.2.0 示例、截图注意事项、版本流程）、`CLAUDE.md`（0.2.0 与 M5 后的数据流 / 不变量已在前序里程碑同步）。`docs/screenshots/` 仍是 0.1.0 截图，未更新。
+- T5.5 发版：三处版本号 0.1.0 → 0.2.0；`pnpm build` / `cargo check` / `cargo test --lib`（22 passed / 2 ignored）通过；`pnpm tauri build` 产出 `MoonDot_0.2.0_x64-setup.exe`（6.76 MiB）并完成静默安装 → 启动 → 卸载验证（安装目录 `%LOCALAPPDATA%\MoonDot` 与 `HKCU\Software\归尘回梦\MoonDot` 均已清理）。低完整性沙箱构建的 exe 带 `Low Mandatory Level`，启动会 `0xc0000409`，已用 `icacls ... /setintegritylevel medium` 修复并重新打包，流程写入 RELEASING。
+- 未做（发布前人工）：`CLAUDE.md` 0.1.0 验收清单逐项手测（播放格式 / CUE / 标签 / 歌单树 / 主题 / SMTC / 快速切歌 / 系统媒体键与最小化）；0.2.0 各功能桌面 GUI 交互；`docs/screenshots` 更新。tag 推送触发 CI 后仍需按 RELEASING §4/§5 检查 draft release、SHA256 并实际安装一次。

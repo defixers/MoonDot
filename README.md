@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <b>首个公开测试版 v0.1.0</b> · Windows 10 / 11 x64
+  <b>公开测试版 v0.2.0</b> · Windows 10 / 11 x64
 </p>
 
 ---
@@ -37,10 +37,13 @@ MoonDot（中文名「月句」）是一个面向 Windows 10 / 11 的个人本�
 - **真实文件夹树**：侧栏按磁盘目录展示可展开的文件夹，空文件夹也会保留；支持按文件夹浏览和整棵子树随机。
 - **CUE 分轨**：自动识别同目录的 `.cue`，把整轨镜像展开成独立可播放曲目；支持多文件、`INDEX 00` 预间隙、UTF-8 / GBK / UTF-16 编码，列表与播放状态都按虚拟曲目处理。
 - **标签编辑**：右键曲目或正在播放页打开编辑器，修改标题、艺术家、专辑、专辑艺术家、流派、年份、音轨/碟片序号、注释、内嵌歌词与封面；直接写入音频文件。CUE 虚拟曲目只读，避免误改整轨镜像。
+- **批量整理**：列表支持 Ctrl / Shift 多选与 Ctrl+A / Esc；操作条可批量加入歌单、收藏或从当前歌单移除。批量编辑器一次修改专辑、艺术家、流派、年份、碟片号、注释与封面，写入前预检只读与 CUE 曲目，过程可取消并给出可复制的失败清单。
+- **专辑与艺术家视图**：侧栏提供专辑网格与艺术家列表，聚合封面、年份与曲目数；未知专辑按文件夹分组，详情页可播放全部或随机播放。
+- **最近播放**：记录真正播放过的曲目，按「今天 / 昨天 / 日期」分组，支持清空；重启后仍然保留。
 - **广泛格式**：MP3、FLAC、WAV、OGG、Opus、M4A/AAC、ALAC、AIFF、PCM、ADPCM 等由 Symphonia 解码；安装 FFmpeg 后还可播放 WMA、APE、WavPack、DSD 等格式。
 - **播放控制**：播放 / 暂停、上一首 / 下一首、进度拖动、音量、静音、随机播放、单曲循环 / 列表循环。
 - **全局媒体键**：接入 Windows 系统媒体控制（SMTC），键盘媒体键与系统媒体浮层可直接播放 / 暂停、切歌，显示当前曲目的封面缩略图，窗口在后台或最小化时同样生效。
-- **播放队列**：从任意列表播放会自动续播当前列表，右键支持「下一首播放」。
+- **播放队列与续播**：播放条右侧打开队列抽屉，查看当前曲目、待播与播放历史，支持单击跳播、「下一首播放」、从队列移除与清空。退出前自动记住队列与进度，下次启动恢复到上次位置并保持暂停，不自动出声。
 - **多层歌单**：歌单可以嵌套，把列表拖到另一个列表上即可分层；文件夹按实际目录展示为树。每个歌单或文件夹都有独立随机入口，随机范围包含它的全部子列表 / 子文件夹，适合「整个大范围随机」或「只在某一层随机」。
 - **歌词**：读取同名 `.lrc` 或音频内嵌歌词，支持时间轴同步、自动滚动、点击歌词跳转。
 - **封面**：优先读取内嵌封面，找不到时读取同目录同名图片，找不到则使用柔和的占位设计。
@@ -50,6 +53,8 @@ MoonDot（中文名「月句」）是一个面向 Windows 10 / 11 的个人本�
 - **快捷操作**：空格播放暂停、方向键快进快退、`M` 静音、`Ctrl + F` 搜索。
 
 ## 界面
+
+> 截图来自 0.1.0；0.2.0 新增的专辑 / 艺术家、最近播放、队列抽屉与批量编辑界面尚未补拍。
 
 | 亮色曲库 | 暗色曲库 |
 | --- | --- |
@@ -61,18 +66,19 @@ MoonDot（中文名「月句」）是一个面向 Windows 10 / 11 的个人本�
 
 ## 下载与安装
 
-首个公开测试版：**[v0.1.0 Release](https://github.com/defixers/MoonDot/releases/tag/v0.1.0)**
+公开测试版：**[v0.2.0 Release](https://github.com/defixers/MoonDot/releases/tag/v0.2.0)**
 
 | 方式 | 文件 | 说明 |
 | --- | --- | --- |
-| 安装包 | [MoonDot_0.1.0_x64-setup.exe](https://github.com/defixers/MoonDot/releases/download/v0.1.0/MoonDot_0.1.0_x64-setup.exe) | NSIS，默认安装到当前用户，无需管理员权限 |
-| 便携版 | [MoonDot_0.1.0_x64_portable.zip](https://github.com/defixers/MoonDot/releases/download/v0.1.0/MoonDot_0.1.0_x64_portable.zip) | 解压后双击 `MoonDot.exe`，不写入安装目录 |
+| 安装包 | [MoonDot_0.2.0_x64-setup.exe](https://github.com/defixers/MoonDot/releases/download/v0.2.0/MoonDot_0.2.0_x64-setup.exe) | NSIS，默认安装到当前用户，无需管理员权限 |
+| 便携版 | [MoonDot_0.2.0_x64_portable.zip](https://github.com/defixers/MoonDot/releases/download/v0.2.0/MoonDot_0.2.0_x64_portable.zip) | 解压后双击 `MoonDot.exe`，不写入安装目录 |
 
 系统要求：Windows 10 / 11 x64、WebView2 Runtime（Windows 11 自带；Windows 10 通常已随 Edge 安装）。
 
-### 首个测试版须知
+### 测试版须知
 
 - 这是测试版本，**编辑标签前请先备份音乐文件**。标签编辑会直接写回原文件，不生成副本。
+- **批量标签编辑会一次写入多个文件，且没有撤销**，正式整理前建议先备份音乐文件或先在小范围曲目上试一次。
 - 安装包尚未进行代码签名。Windows SmartScreen 可能提示「未知发布者」，可选择「更多信息 → 仍要运行」。
 - 目前只提供 Windows x64。应用完全离线，不包含自动更新、账号或统计。
 - 遇到问题请带上系统版本、音频格式和复现步骤，到 [Issues](https://github.com/defixers/MoonDot/issues) 反馈。
@@ -116,7 +122,7 @@ pnpm tauri dev
 pnpm tauri build
 ```
 
-产物位于 `src-tauri/target/release/bundle/nsis/MoonDot_0.1.0_x64-setup.exe`，默认安装到当前用户，无需管理员权限。
+产物位于 `src-tauri/target/release/bundle/nsis/MoonDot_0.2.0_x64-setup.exe`，默认安装到当前用户，无需管理员权限。
 
 > 首次构建安装包时，Tauri 会从 GitHub 下载 NSIS 插件；网络受限时可先手动准备 `%LOCALAPPDATA%\tauri\NSIS`，或设置 `NSIS_PATH`。
 
@@ -157,10 +163,11 @@ MoonDot 优先使用内置的 Symphonia 解码器；遇到它不支持的格式�
 ```text
 MoonDot/
 ├─ src/                        # Vue 前端
-│  ├─ components/              # 界面组件（标题栏、侧栏、歌单树、列表、播放条、弹窗…）
-│  ├─ views/                   # 页面级视图（曲库、正在播放、设置）
+│  ├─ components/              # 界面组件（标题栏、侧栏、列表、播放条、队列抽屉、批量编辑器、弹窗…）
+│  ├─ composables/             # useSelection：列表多选（Set + Shift 锚点）
+│  ├─ views/                   # 页面级视图（曲库、专辑、艺术家、最近播放、正在播放、设置）
 │  ├─ stores/                  # Pinia：ui / library / player / playlists
-│  ├─ lib/                     # 类型化 IPC、格式化、歌词解析、封面加载
+│  ├─ lib/                     # IPC、专辑聚合、最近播放、播放现场、格式化、歌词、封面
 │  ├─ styles/                  # 设计令牌（明暗主题、密度、主题色）与基础样式
 │  ├─ types.ts                 # 与 Rust 对齐的数据结构
 │  ├─ App.vue                  # 应用外壳与全局快捷键
@@ -203,7 +210,7 @@ MoonDot/
 ## 数据与隐私
 
 - 曲库索引保存在 `%APPDATA%\com.moondot.player\library.json`，只包含文件路径与元数据。
-- 收藏、歌单、主题色、界面密度、音量保存在 WebView 的 `localStorage`。
+- 收藏、歌单、主题色、界面密度、音量、最近播放与播放现场保存在 WebView 的 `localStorage`。
 - 应用不包含任何网络请求、统计或账号系统。
 - 删除文件夹只会从索引中移除，不会删除磁盘上的音乐文件。
 
@@ -221,7 +228,10 @@ MoonDot/
 - [x] 自定义主题色与界面密度
 - [x] 全局媒体键与系统媒体控制中心（SMTC）
 - [x] 多层歌单与真实文件夹树、按层随机
-- [ ] 批量标签编辑
+- [x] 批量标签编辑与列表多选
+- [x] 专辑 / 艺术家浏览与最近播放
+- [x] 播放队列抽屉与断点续播
+- [ ] 歌单曲目拖动排序、拖入文件 / 文件夹、全局搜索（0.3.0 规划）
 
 欢迎在 Issue 里提出你希望优先做的功能。
 

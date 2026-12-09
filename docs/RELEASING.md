@@ -1,16 +1,21 @@
 # 发布流程
 
-面向维护者。MoonDot 目前只发布 Windows x64 构建，首个公开版本为 `v0.1.0`（测试版）。
+面向维护者。MoonDot 目前只发布 Windows x64 构建，当前版本为 `0.2.0`（测试版）。
 
 ## 1. 准备版本
 
-版本号以 `0.1.0` 为例，需要同步修改：
+版本号以 `0.2.0` 为例，需要同步修改：
 
 - `package.json` 的 `version`
 - `src-tauri/Cargo.toml` 的 `version`
 - `src-tauri/tauri.conf.json` 的 `version`
 
-然后更新 `CHANGELOG.md`，补上该版本的日期、变更与已知问题。
+然后更新 `CHANGELOG.md`，补上该版本的日期、变更与已知问题。GitHub Release 的发布说明直接取自该版本
+的 CHANGELOG 段落，再补一句「测试版 / 未签名 / 安装前备份」提醒。
+
+发布前确认 `docs/screenshots/` 是最新界面：0.2.0 新增了专辑、艺术家、最近播放、队列抽屉与批量编辑弹窗，
+当前目录里仍是 0.1.0 的截图，需要人工重新截取。`README.md` 顶部的下载链接指向当前版本的 Release，
+截图没更新时不要删掉旧图，直接替换同名文件即可。
 
 > `src-tauri/Cargo.lock` 里 `moondot` 的版本会在下一次 `cargo check` / 构建时自动更新，提交前确认它同步了。
 
@@ -73,10 +78,10 @@ MoonDot_<version>_x64_portable/
 
 ```bash
 git add -A
-git commit -m "chore: release v0.1.0"
-git tag v0.1.0
+git commit -m "chore: release v0.2.0"
+git tag v0.2.0
 git push origin main
-git push origin v0.1.0
+git push origin v0.2.0
 ```
 
 推送 `v*` tag 会触发 `.github/workflows/release.yml`：
@@ -104,8 +109,8 @@ git push origin v0.1.0
 - 记录本次构建的 SHA256，必要时附在 Release 说明里：
 
 ```powershell
-Get-FileHash release\MoonDot_0.1.0_x64-setup.exe -Algorithm SHA256
-Get-FileHash release\MoonDot_0.1.0_x64_portable.zip -Algorithm SHA256
+Get-FileHash release\MoonDot_0.2.0_x64-setup.exe -Algorithm SHA256
+Get-FileHash release\MoonDot_0.2.0_x64_portable.zip -Algorithm SHA256
 ```
 
 ## 回滚
