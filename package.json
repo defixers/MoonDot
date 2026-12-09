@@ -1,7 +1,7 @@
 {
   "name": "moondot",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MoonDot 月句 · 轻盈、安静的本地音乐播放器",
   "author": "归尘回梦",
   "license": "MIT",
