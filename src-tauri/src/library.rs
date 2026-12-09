@@ -37,10 +37,10 @@ pub struct LibraryState {
 
 impl LibraryState {
     pub fn load(cache_path: PathBuf) -> Self {
-        let mut data = fs::read(&cache_path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<LibraryData>(&bytes).ok())
-            .filter(|data| data.version == CACHE_VERSION)
+        // The main index can be torn by a crash mid-write, so fall back to the
+        // last good backup before rebuilding an empty library.
+        let mut data = read_cache(&cache_path)
+            .or_else(|| read_cache(&backup_path(&cache_path)))
             .unwrap_or_default();
         // Older scans stored the scan root as every track's folder. Repair
         // cached entries on load so subfolder views work without a rescan.
@@ -56,11 +56,55 @@ impl LibraryState {
     }
 }
 
+fn temp_path(cache_path: &Path) -> PathBuf {
+    cache_path.with_extension("json.tmp")
+}
+
+fn backup_path(cache_path: &Path) -> PathBuf {
+    cache_path.with_extension("json.bak")
+}
+
+/// Read and validate one cache file. Missing files, corrupt JSON and caches
+/// from an unsupported schema all return `None` so the caller can try the
+/// backup or start fresh.
+fn read_cache(path: &Path) -> Option<LibraryData> {
+    let bytes = fs::read(path).ok()?;
+    let data: LibraryData = serde_json::from_slice(&bytes).ok()?;
+    if data.version == CACHE_VERSION {
+        Some(data)
+    } else {
+        None
+    }
+}
+
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+/// Write the index through a temp file so a crash mid-write cannot leave a
+/// truncated `library.json`. The previous good file is kept as `.bak` so
+/// `LibraryState::load` has something to fall back to.
+fn write_cache_atomic(cache_path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = cache_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = temp_path(cache_path);
+    if let Err(error) = fs::write(&tmp, bytes) {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
+    }
+    // Best effort: on the first scan there is no main file to back up yet.
+    if cache_path.is_file() {
+        let _ = fs::copy(cache_path, backup_path(cache_path));
+    }
+    if let Err(error) = fs::rename(&tmp, cache_path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn save_cache_async(state: &LibraryState, data: &LibraryData) {
@@ -70,10 +114,7 @@ fn save_cache_async(state: &LibraryState, data: &LibraryData) {
         Err(_) => return,
     };
     tauri::async_runtime::spawn_blocking(move || {
-        if let Some(parent) = cache_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let _ = fs::write(cache_path, bytes);
+        let _ = write_cache_atomic(&cache_path, &bytes);
     });
 }
 
@@ -987,5 +1028,82 @@ fn decode_text(bytes: &[u8]) -> String {
             let (decoded, _, _) = encoding_rs::GBK.decode(bytes);
             decoded.into_owned()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static TEST_SEQ: AtomicU32 = AtomicU32::new(0);
+
+    /// Unique, cleaned temp directory per test; the project has no tempfile dep.
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "moondot-{label}-{}-{}",
+            std::process::id(),
+            TEST_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn cache_bytes(folder: &Path, scanned_at: u64) -> Vec<u8> {
+        let value = serde_json::json!({
+            "version": CACHE_VERSION,
+            "folders": [folder.to_string_lossy()],
+            "folderPaths": [],
+            "excludedFolders": [],
+            "tracks": [],
+            "scannedAt": scanned_at
+        });
+        serde_json::to_vec(&value).unwrap()
+    }
+
+    #[test]
+    fn cache_roundtrip_through_atomic_write() {
+        let dir = temp_dir("cache-roundtrip");
+        let cache = dir.join("library.json");
+        write_cache_atomic(&cache, &cache_bytes(&dir, 42)).unwrap();
+
+        let state = LibraryState::load(cache.clone());
+        let data = state.data.lock().unwrap();
+        assert_eq!(data.version, CACHE_VERSION);
+        assert_eq!(data.scanned_at, 42);
+        assert_eq!(data.folders, vec![dir.to_string_lossy().to_string()]);
+        // A single write must not leave temp files behind.
+        assert!(!temp_path(&cache).exists());
+        assert!(!backup_path(&cache).exists());
+    }
+
+    #[test]
+    fn load_recovers_from_backup_when_main_is_corrupt() {
+        let dir = temp_dir("cache-recover");
+        let cache = dir.join("library.json");
+        let bytes = cache_bytes(&dir, 7);
+        // Two writes: the second one copies the first good index to `.bak`.
+        write_cache_atomic(&cache, &bytes).unwrap();
+        write_cache_atomic(&cache, &bytes).unwrap();
+        fs::write(&cache, b"{\"version\": 3, \"tracks\": [").unwrap();
+
+        let state = LibraryState::load(cache.clone());
+        let data = state.data.lock().unwrap();
+        assert_eq!(data.version, CACHE_VERSION);
+        assert_eq!(data.scanned_at, 7);
+    }
+
+    #[test]
+    fn load_falls_back_to_default_when_both_files_are_corrupt() {
+        let dir = temp_dir("cache-double-corrupt");
+        let cache = dir.join("library.json");
+        fs::write(&cache, b"not json").unwrap();
+        fs::write(backup_path(&cache), b"not json either").unwrap();
+
+        let state = LibraryState::load(cache.clone());
+        let data = state.data.lock().unwrap();
+        assert_eq!(data.version, CACHE_VERSION);
+        assert!(data.tracks.is_empty());
     }
 }
