@@ -15,7 +15,7 @@ use lofty::prelude::*;
 use lofty::tag::items::Timestamp;
 use lofty::tag::{ItemKey, Tag, TagType};
 
-use crate::models::{CoverUpdate, EditableTags, TagUpdate};
+use crate::models::{BatchTagPatch, CoverUpdate, EditableTags, TagUpdate};
 
 const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -81,6 +81,56 @@ pub fn read_editable(path: &Path) -> Result<EditableTags, String> {
 
 /// Apply a batch of edits and persist them next to the original audio data.
 pub fn write_tags(update: &TagUpdate) -> Result<(), String> {
+    let cover = match &update.cover {
+        CoverUpdate::Keep => BatchCover::Keep,
+        CoverUpdate::Clear => BatchCover::Clear,
+        CoverUpdate::Set { path } => BatchCover::Set(prepare_cover(Path::new(path))?),
+    };
+    write_tags_with_cover(update, cover)
+}
+
+/// An image decoded once and reused by every file in a batch.
+pub struct PreparedCover {
+    pub data: Vec<u8>,
+    pub mime: MimeType,
+}
+
+impl PreparedCover {
+    fn picture(&self) -> Picture {
+        Picture::unchecked(self.data.clone())
+            .pic_type(PictureType::CoverFront)
+            .mime_type(self.mime.clone())
+            .build()
+    }
+}
+
+impl Clone for PreparedCover {
+    fn clone(&self) -> Self {
+        Self {
+            data: self.data.clone(),
+            mime: self.mime.clone(),
+        }
+    }
+}
+
+/// Embedded cover action prepared outside the per-file write loop.
+#[derive(Clone)]
+pub enum BatchCover {
+    Keep,
+    Clear,
+    Set(PreparedCover),
+}
+
+pub fn prepare_cover(path: &Path) -> Result<PreparedCover, String> {
+    let (data, mime) = read_image(path)?;
+    Ok(PreparedCover { data, mime })
+}
+
+/// Write one file's tags with the cover already prepared by the caller.
+///
+/// Batch operations read / decode the new cover once and pass a cloned
+/// [`BatchCover`] for every file instead of re-reading the image each time.
+pub fn write_tags_with_cover(update: &TagUpdate, cover: BatchCover) -> Result<(), String> {
     let path = Path::new(update.path.trim());
     if !path.is_file() {
         return Err("文件不存在，可能已被移动或删除".to_string());
@@ -175,24 +225,65 @@ pub fn write_tags(update: &TagUpdate) -> Result<(), String> {
         tag.insert_text(ItemKey::UnsyncLyrics, lyrics.to_string());
     }
 
-    match &update.cover {
-        CoverUpdate::Keep => {}
-        CoverUpdate::Clear => clear_pictures(tag),
-        CoverUpdate::Set { path } => {
-            let (data, mime) = read_image(Path::new(path))?;
+    match cover {
+        BatchCover::Keep => {}
+        BatchCover::Clear => clear_pictures(tag),
+        BatchCover::Set(prepared) => {
             clear_pictures(tag);
-            tag.push_picture(
-                Picture::unchecked(data)
-                    .pic_type(PictureType::CoverFront)
-                    .mime_type(mime)
-                    .build(),
-            );
+            tag.push_picture(prepared.picture());
         }
     }
 
     tagged
         .save_to_path(path, WriteOptions::new())
         .map_err(|error| format!("写入标签失败：{error}"))
+}
+
+/// Merge one file's raw tag values with a partial batch patch.
+///
+/// Title / artist / lyrics are deliberately not patchable: writing the same
+/// value into every selected file is almost never what a batch edit means.
+/// They are carried over from the original file so `write_tags` will not clear
+/// them while writing the fields the user actually enabled.
+pub fn apply_batch_patch(
+    path: &Path,
+    editable: &EditableTags,
+    patch: &BatchTagPatch,
+    track_no: Option<u32>,
+) -> TagUpdate {
+    TagUpdate {
+        path: path.to_string_lossy().to_string(),
+        title: editable.title.clone().unwrap_or_default(),
+        artist: editable.artist.clone().unwrap_or_default(),
+        album: patched_text(&patch.album, &editable.album),
+        album_artist: patched_text(&patch.album_artist, &editable.album_artist),
+        genre: patched_text(&patch.genre, &editable.genre),
+        comment: patched_text(&patch.comment, &editable.comment),
+        lyrics: editable.lyrics.clone().unwrap_or_default(),
+        year: patched_number(patch.year, editable.year),
+        track_no: track_no.or(editable.track_no),
+        track_total: editable.track_total,
+        disc_no: patched_number(patch.disc_no, editable.disc_no),
+        disc_total: patched_number(patch.disc_total, editable.disc_total),
+        // The real cover action is passed separately to `write_tags_with_cover`
+        // so the image is prepared once for the whole batch.
+        cover: CoverUpdate::Keep,
+    }
+}
+
+fn patched_text(patch: &Option<String>, original: &Option<String>) -> String {
+    patch
+        .clone()
+        .or_else(|| original.clone())
+        .unwrap_or_default()
+}
+
+fn patched_number(patch: Option<u32>, original: Option<u32>) -> Option<u32> {
+    match patch {
+        Some(0) => None,
+        Some(value) => Some(value),
+        None => original,
+    }
 }
 
 fn set_text(
@@ -281,12 +372,93 @@ fn primary_tag_type(path: &Path) -> Result<TagType, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_proprietary_comment;
+    use super::*;
+    use std::path::Path;
+
+    fn editable() -> EditableTags {
+        EditableTags {
+            title: Some("原标题".to_string()),
+            artist: Some("原艺术家".to_string()),
+            album: Some("旧专辑".to_string()),
+            album_artist: Some("旧专辑艺术家".to_string()),
+            genre: Some("旧流派".to_string()),
+            comment: None,
+            lyrics: Some("旧歌词".to_string()),
+            year: Some(2001),
+            track_no: Some(3),
+            track_total: Some(12),
+            disc_no: Some(2),
+            disc_total: Some(2),
+            has_embedded_cover: false,
+            can_write: true,
+            tag_type: "Id3v2".to_string(),
+        }
+    }
 
     #[test]
     fn detects_netease_encrypted_comment() {
         assert!(is_proprietary_comment("163 key(Don't modify):abc"));
         assert!(!is_proprietary_comment("普通注释"));
         assert!(!is_proprietary_comment("163 key: 只是普通文本"));
+    }
+
+    #[test]
+    fn batch_patch_keeps_untouched_fields() {
+        let update = apply_batch_patch(
+            Path::new("C:\\music\\a.mp3"),
+            &editable(),
+            &BatchTagPatch::default(),
+            None,
+        );
+
+        assert_eq!(update.title, "原标题");
+        assert_eq!(update.artist, "原艺术家");
+        assert_eq!(update.album, "旧专辑");
+        assert_eq!(update.album_artist, "旧专辑艺术家");
+        assert_eq!(update.genre, "旧流派");
+        assert_eq!(update.lyrics, "旧歌词");
+        assert_eq!(update.year, Some(2001));
+        assert_eq!(update.track_no, Some(3));
+        assert_eq!(update.disc_no, Some(2));
+    }
+
+    #[test]
+    fn batch_patch_sets_and_clears_text_fields() {
+        let patch = BatchTagPatch {
+            album: Some("新专辑".to_string()),
+            genre: Some(String::new()),
+            ..Default::default()
+        };
+        let update = apply_batch_patch(Path::new("C:\\music\\a.mp3"), &editable(), &patch, None);
+
+        assert_eq!(update.album, "新专辑");
+        assert_eq!(update.genre, "");
+        // Untouched text fields keep the original value.
+        assert_eq!(update.album_artist, "旧专辑艺术家");
+        assert_eq!(update.comment, "");
+        assert_eq!(update.lyrics, "旧歌词");
+    }
+
+    #[test]
+    fn batch_patch_clears_numbers_and_renumbers_track_no() {
+        let patch = BatchTagPatch {
+            year: Some(0),
+            disc_no: Some(0),
+            renumber_tracks: true,
+            ..Default::default()
+        };
+        let update = apply_batch_patch(
+            Path::new("C:\\music\\a.mp3"),
+            &editable(),
+            &patch,
+            Some(7),
+        );
+
+        assert_eq!(update.year, None);
+        assert_eq!(update.disc_no, None);
+        assert_eq!(update.disc_total, Some(2));
+        // Only trackNo is rewritten for renumbering; the total stays.
+        assert_eq!(update.track_no, Some(7));
+        assert_eq!(update.track_total, Some(12));
     }
 }

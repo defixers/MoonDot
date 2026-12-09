@@ -3,9 +3,9 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -13,12 +13,13 @@ use lofty::prelude::*;
 use lofty::tag::ItemKey;
 use rayon::prelude::*;
 use serde_json;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use walkdir::WalkDir;
 
 use crate::cue;
 use crate::models::{
-    CoverData, CueInfo, EditableTags, LibraryData, LyricsData, ScanProgress, TagUpdate, Track,
+    BatchFailed, BatchSkipped, BatchTagPatch, BatchTagProgress, BatchTagResult, CoverData,
+    CoverUpdate, CueInfo, EditableTags, LibraryData, LyricsData, ScanProgress, TagUpdate, Track,
     AUDIO_EXTENSIONS,
 };
 const CACHE_VERSION: u32 = 4;
@@ -33,6 +34,8 @@ const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp"];
 pub struct LibraryState {
     pub data: Mutex<LibraryData>,
     pub cache_path: PathBuf,
+    /// Set by `cancel_batch_tags`; the running batch checks it between files.
+    pub batch_cancel: AtomicBool,
 }
 
 impl LibraryState {
@@ -52,6 +55,7 @@ impl LibraryState {
         Self {
             data: Mutex::new(data),
             cache_path,
+            batch_cancel: AtomicBool::new(false),
         }
     }
 }
@@ -1161,6 +1165,213 @@ pub async fn update_track_tags(
     Ok(refreshed)
 }
 
+/// One file that survived preflight checks and can be written.
+struct BatchCandidate {
+    path: String,
+    folder: String,
+    /// Assigned only when the patch asks for track renumbering.
+    track_no: Option<u32>,
+}
+
+/// Classify the requested paths before touching any file: missing tracks fail,
+/// CUE virtual tracks are skipped (their tags live in the `.cue` sheet), and
+/// duplicates collapse to the first occurrence. Renumbering is based on this
+/// filtered order so skipped rows do not consume a track number.
+fn plan_batch(
+    data: &LibraryData,
+    paths: &[String],
+    renumber: bool,
+) -> (Vec<BatchCandidate>, Vec<BatchSkipped>, Vec<BatchFailed>) {
+    let mut seen = HashSet::new();
+    let mut candidates: Vec<BatchCandidate> = Vec::new();
+    let mut skipped = Vec::new();
+    let mut failed = Vec::new();
+
+    for path in paths {
+        if !seen.insert(path_key(Path::new(path))) {
+            continue;
+        }
+        match data
+            .tracks
+            .iter()
+            .find(|track| track.path.eq_ignore_ascii_case(path))
+        {
+            None => failed.push(BatchFailed {
+                path: path.clone(),
+                error: "曲目不在当前曲库中".to_string(),
+            }),
+            Some(track) if track.cue.is_some() => skipped.push(BatchSkipped {
+                path: path.clone(),
+                reason: "CUE 分轨的标签来自 .cue 文件，暂不支持批量编辑".to_string(),
+            }),
+            Some(track) => candidates.push(BatchCandidate {
+                path: track.path.clone(),
+                folder: track.folder.clone(),
+                track_no: None,
+            }),
+        }
+    }
+
+    if renumber {
+        for (index, candidate) in candidates.iter_mut().enumerate() {
+            candidate.track_no = Some(index as u32 + 1);
+        }
+    }
+
+    (candidates, skipped, failed)
+}
+
+/// Write every candidate sequentially (parallel writes would fight over the
+/// same disk); one bad file never aborts the batch.
+fn write_batch(
+    app: AppHandle,
+    candidates: Vec<BatchCandidate>,
+    patch: BatchTagPatch,
+) -> (Vec<Track>, bool, Vec<BatchSkipped>, Vec<BatchFailed>) {
+    let total = candidates.len();
+    let mut processed = 0usize;
+    let mut updated = Vec::new();
+    let mut skipped = Vec::new();
+    let mut failed = Vec::new();
+
+    let cover = match &patch.cover {
+        None | Some(CoverUpdate::Keep) => crate::tags::BatchCover::Keep,
+        Some(CoverUpdate::Clear) => crate::tags::BatchCover::Clear,
+        Some(CoverUpdate::Set { path }) => match crate::tags::prepare_cover(Path::new(path)) {
+            Ok(prepared) => crate::tags::BatchCover::Set(prepared),
+            Err(error) => {
+                for candidate in candidates {
+                    failed.push(BatchFailed {
+                        path: candidate.path,
+                        error: error.clone(),
+                    });
+                }
+                return (updated, false, skipped, failed);
+            }
+        },
+    };
+
+    let mut cancelled = false;
+    let mut last_emit = Instant::now();
+    for (index, candidate) in candidates.iter().enumerate() {
+        if app
+            .state::<LibraryState>()
+            .batch_cancel
+            .load(Ordering::SeqCst)
+        {
+            cancelled = true;
+            break;
+        }
+        processed = index + 1;
+
+        let path = Path::new(&candidate.path);
+        let editable = match crate::tags::read_editable(path) {
+            Ok(editable) => editable,
+            Err(error) => {
+                failed.push(BatchFailed {
+                    path: candidate.path.clone(),
+                    error,
+                });
+                continue;
+            }
+        };
+        if !editable.can_write {
+            skipped.push(BatchSkipped {
+                path: candidate.path.clone(),
+                reason: "文件只读，或该格式不支持写入标签".to_string(),
+            });
+            continue;
+        }
+
+        let update = crate::tags::apply_batch_patch(path, &editable, &patch, candidate.track_no);
+        match crate::tags::write_tags_with_cover(&update, cover.clone()) {
+            Ok(()) => updated.push(read_track(path, &candidate.folder)),
+            Err(error) => failed.push(BatchFailed {
+                path: candidate.path.clone(),
+                error,
+            }),
+        }
+
+        if index % 10 == 9 || last_emit.elapsed().as_millis() >= 300 {
+            last_emit = Instant::now();
+            let _ = app.emit(
+                "tags:batch-progress",
+                BatchTagProgress {
+                    done: processed,
+                    total,
+                    current: candidate.path.clone(),
+                },
+            );
+        }
+    }
+
+    let _ = app.emit(
+        "tags:batch-progress",
+        BatchTagProgress {
+            done: if cancelled { processed } else { total },
+            total,
+            current: String::new(),
+        },
+    );
+
+    (updated, cancelled, skipped, failed)
+}
+
+/// Cooperative cancellation flag for the running batch.
+#[tauri::command]
+pub fn cancel_batch_tags(state: State<'_, LibraryState>) {
+    state.batch_cancel.store(true, Ordering::SeqCst);
+}
+
+/// Apply a partial tag patch to many files at once.
+///
+/// Fields absent from `patch` stay untouched. Files are written sequentially;
+/// CUE virtual tracks and unwritable files are reported as skipped, and a
+/// failure on one file does not stop the others.
+#[tauri::command]
+pub async fn batch_update_tracks(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+    paths: Vec<String>,
+    patch: BatchTagPatch,
+) -> Result<BatchTagResult, String> {
+    state.batch_cancel.store(false, Ordering::SeqCst);
+
+    let (candidates, mut skipped, mut failed) = {
+        let data = state.data.lock().map_err(|_| "曲库缓存被占用".to_string())?;
+        plan_batch(&data, &paths, patch.renumber_tracks)
+    };
+
+    let app_for_task = app.clone();
+    let (updated, cancelled, skipped_extra, failed_extra) = if candidates.is_empty() {
+        (Vec::new(), false, Vec::new(), Vec::new())
+    } else {
+        tauri::async_runtime::spawn_blocking(move || write_batch(app_for_task, candidates, patch))
+            .await
+            .map_err(|error| format!("批量写入失败：{error}"))?
+    };
+    skipped.extend(skipped_extra);
+    failed.extend(failed_extra);
+
+    if !updated.is_empty() {
+        let mut data = state.data.lock().map_err(|_| "曲库缓存被占用".to_string())?;
+        for track in &updated {
+            if let Some(existing) = data.tracks.iter_mut().find(|item| item.id == track.id) {
+                *existing = track.clone();
+            }
+        }
+        data.version = CACHE_VERSION;
+        save_cache_async(&state, &data);
+    }
+
+    Ok(BatchTagResult {
+        updated,
+        skipped,
+        failed,
+        cancelled,
+    })
+}
+
 #[tauri::command]
 pub fn app_info(app: tauri::AppHandle) -> crate::models::AppInfo {
     let version = app.package_info().version.to_string();
@@ -1673,5 +1884,83 @@ mod tests {
             full_scan.as_secs_f64() / incremental_scan.as_secs_f64()
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn batch_track(id: &str, path: &str, cue: bool) -> Track {
+        let mut value = serde_json::json!({
+            "id": id,
+            "path": path,
+            "folder": "C:\\music",
+            "title": "标题",
+            "artist": "艺术家",
+            "album": "专辑",
+            "duration": 1.0,
+            "format": "WAV",
+            "lossless": true,
+            "size": 10,
+            "modified": 1
+        });
+        if cue {
+            value["cue"] = serde_json::json!({
+                "cuePath": "C:\\music\\a.cue",
+                "start": 0.0,
+                "end": 1.0
+            });
+        }
+        serde_json::from_value(value).unwrap()
+    }
+
+    fn batch_data(tracks: Vec<Track>) -> LibraryData {
+        LibraryData {
+            version: CACHE_VERSION,
+            folders: vec!["C:\\music".to_string()],
+            tracks,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn batch_plan_skips_cue_and_missing_tracks() {
+        let data = batch_data(vec![
+            batch_track("C:\\music\\a.wav", "C:\\music\\a.wav", false),
+            batch_track("C:\\music\\c.wav#cue=0.000", "C:\\music\\c.wav", true),
+        ]);
+        let paths = vec![
+            "c:\\music\\A.WAV".to_string(),
+            "C:\\music\\a.wav".to_string(), // duplicate collapses to one candidate
+            "C:\\music\\c.wav".to_string(), // CUE virtual track is skipped
+            "C:\\music\\missing.wav".to_string(),
+        ];
+
+        let (candidates, skipped, failed) = plan_batch(&data, &paths, false);
+
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].path, "C:\\music\\a.wav");
+        assert_eq!(skipped.len(), 1);
+        assert!(skipped[0].path.eq_ignore_ascii_case("C:\\music\\c.wav"));
+        assert_eq!(failed.len(), 1);
+        assert!(failed[0].path.ends_with("missing.wav"));
+    }
+
+    #[test]
+    fn batch_plan_renumbers_only_actionable_tracks() {
+        let data = batch_data(vec![
+            batch_track("C:\\music\\a.wav", "C:\\music\\a.wav", false),
+            batch_track("C:\\music\\b.wav", "C:\\music\\b.wav", false),
+            batch_track("C:\\music\\c.wav#cue=0.000", "C:\\music\\c.wav", true),
+        ]);
+        let paths = vec![
+            "C:\\music\\b.wav".to_string(),
+            "C:\\music\\c.wav".to_string(),
+            "C:\\music\\a.wav".to_string(),
+        ];
+
+        let (candidates, _skipped, _failed) = plan_batch(&data, &paths, true);
+
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].path, "C:\\music\\b.wav");
+        assert_eq!(candidates[0].track_no, Some(1));
+        assert_eq!(candidates[1].path, "C:\\music\\a.wav");
+        assert_eq!(candidates[1].track_no, Some(2));
     }
 }

@@ -58,6 +58,8 @@ pub fn run() {
             library::get_editable_tags,
             library::tag_cover_preview,
             library::update_track_tags,
+            library::batch_update_tracks,
+            library::cancel_batch_tags,
             library::app_info,
             audio::audio_state,
             audio::audio_load,

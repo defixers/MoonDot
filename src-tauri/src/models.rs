@@ -172,6 +172,69 @@ pub enum CoverUpdate {
     Set { path: String },
 }
 
+/// Partial tag edits applied to many files at once.
+///
+/// Unlike [`TagUpdate`] every field is optional: `None` keeps whatever the file
+/// already has. Text fields follow the editor contract (`Some("")` clears),
+/// number fields treat `Some(0)` as “clear” so the frontend can send a single
+/// nullable value instead of an extra tri-state wrapper.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchTagPatch {
+    pub album: Option<String>,
+    pub album_artist: Option<String>,
+    pub genre: Option<String>,
+    pub comment: Option<String>,
+    #[serde(default)]
+    pub year: Option<u32>,
+    #[serde(default)]
+    pub disc_no: Option<u32>,
+    #[serde(default)]
+    pub disc_total: Option<u32>,
+    /// `None` keeps each file's cover art.
+    #[serde(default)]
+    pub cover: Option<CoverUpdate>,
+    /// Write 1..N track numbers in the order the paths were submitted; only
+    /// `trackNo` is touched, `trackTotal` stays as it is.
+    #[serde(default)]
+    pub renumber_tracks: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchSkipped {
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchFailed {
+    pub path: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchTagResult {
+    pub updated: Vec<Track>,
+    pub skipped: Vec<BatchSkipped>,
+    pub failed: Vec<BatchFailed>,
+    /// True when the user cancelled before every file was processed; files
+    /// already written stay in `updated`.
+    pub cancelled: bool,
+}
+
+/// Payload for the `tags:batch-progress` event.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchTagProgress {
+    pub done: usize,
+    pub total: usize,
+    /// Path currently being written.
+    pub current: String,
+}
+
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
