@@ -640,14 +640,19 @@ fn cached_track_for(cached: &HashMap<String, Track>, path: &Path) -> Option<Trac
         .cloned()
 }
 
-async fn scan_folders(
-    app: &AppHandle,
+/// Rescan without a Tauri handle. `scan_folders` passes a progress emitter that
+/// forwards to the app; tests pass a no-op closure and inspect the counters.
+fn scan_roots<F>(
     folders: &[String],
     excluded: &[String],
     cached_tracks: &[Track],
     cached_cue_mtimes: &HashMap<String, u64>,
     force: bool,
-) -> Result<(Vec<Track>, Vec<String>, HashMap<String, u64>), String> {
+    emit: F,
+) -> Result<(Vec<Track>, Vec<String>, HashMap<String, u64>), String>
+where
+    F: Fn(ScanProgress) + Sync,
+{
     // Quick validation: at least one folder has to be usable.
     let usable: Vec<String> = folders
         .iter()
@@ -667,16 +672,13 @@ async fn scan_folders(
         .filter(|(path, _)| !referenced.contains(&path_key(path)))
         .collect();
     let total = files.len();
-    let _ = app.emit(
-        "library:scan-progress",
-        ScanProgress {
-            scanned: 0,
-            total,
-            reused: cue_reused,
-            folder: usable.first().cloned().unwrap_or_default(),
-            phase: "scanning",
-        },
-    );
+    emit(ScanProgress {
+        scanned: 0,
+        total,
+        reused: cue_reused,
+        folder: usable.first().cloned().unwrap_or_default(),
+        phase: "scanning",
+    });
 
     let cached_plain: HashMap<String, Track> = if force {
         HashMap::new()
@@ -706,16 +708,13 @@ async fn scan_folders(
             }
             let done = scanned.fetch_add(1, Ordering::Relaxed) + 1;
             if done % 25 == 0 || done == total {
-                let _ = app.emit(
-                    "library:scan-progress",
-                    ScanProgress {
-                        scanned: done,
-                        total,
-                        reused: reused.load(Ordering::Relaxed),
-                        folder: folder.clone(),
-                        phase: "scanning",
-                    },
-                );
+                emit(ScanProgress {
+                    scanned: done,
+                    total,
+                    reused: reused.load(Ordering::Relaxed),
+                    folder: folder.clone(),
+                    phase: "scanning",
+                });
             }
             track
         })
@@ -723,18 +722,35 @@ async fn scan_folders(
     tracks.extend(cue_tracks);
 
     sort_tracks(&mut tracks);
-    let _ = app.emit(
-        "library:scan-progress",
-        ScanProgress {
-            scanned: total,
-            total,
-            reused: reused.load(Ordering::Relaxed),
-            folder: usable.first().cloned().unwrap_or_default(),
-            phase: "done",
-        },
-    );
+    emit(ScanProgress {
+        scanned: total,
+        total,
+        reused: reused.load(Ordering::Relaxed),
+        folder: usable.first().cloned().unwrap_or_default(),
+        phase: "done",
+    });
     let folder_paths = discover_folders(&usable, excluded);
     Ok((tracks, folder_paths, cue_mtimes))
+}
+
+async fn scan_folders(
+    app: &AppHandle,
+    folders: &[String],
+    excluded: &[String],
+    cached_tracks: &[Track],
+    cached_cue_mtimes: &HashMap<String, u64>,
+    force: bool,
+) -> Result<(Vec<Track>, Vec<String>, HashMap<String, u64>), String> {
+    scan_roots(
+        folders,
+        excluded,
+        cached_tracks,
+        cached_cue_mtimes,
+        force,
+        |progress| {
+            let _ = app.emit("library:scan-progress", progress);
+        },
+    )
 }
 
 fn sort_tracks(tracks: &mut [Track]) {
@@ -1213,6 +1229,8 @@ fn decode_text(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     static TEST_SEQ: AtomicU32 = AtomicU32::new(0);
 
@@ -1226,6 +1244,65 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// Minimal 8 kHz mono PCM WAV so `lofty` has real properties to parse.
+    fn write_wav(path: &Path, seconds: f64) {
+        let sample_rate: u32 = 8_000;
+        let samples = (sample_rate as f64 * seconds) as u32;
+        let data_len = samples * 2;
+        let mut bytes = Vec::with_capacity(44 + data_len as usize);
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // mono
+        bytes.extend_from_slice(&sample_rate.to_le_bytes());
+        bytes.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_len.to_le_bytes());
+        bytes.resize(44 + data_len as usize, 0);
+        fs::write(path, bytes).unwrap();
+    }
+
+    fn write_cue(path: &Path, audio_name: &str, titles: &[&str], step_seconds: u32) {
+        let mut text = format!("FILE \"{audio_name}\" WAVE\n");
+        for (index, title) in titles.iter().enumerate() {
+            let start = index as u32 * step_seconds;
+            text.push_str(&format!(
+                "  TRACK {:02} AUDIO\n    TITLE \"{title}\"\n    INDEX 01 {:02}:{:02}:00\n",
+                index + 1,
+                start / 60,
+                start % 60
+            ));
+        }
+        fs::write(path, text).unwrap();
+    }
+
+    /// Run one scan through the real scan core and return the final reuse count.
+    fn run_scan(
+        folders: &[String],
+        cached: &[Track],
+        mtimes: &HashMap<String, u64>,
+        force: bool,
+    ) -> (Vec<Track>, HashMap<String, u64>, usize) {
+        let reused = Arc::new(AtomicUsize::new(0));
+        let reused_in = reused.clone();
+        let (tracks, _folder_paths, next_mtimes) =
+            scan_roots(folders, &[], cached, mtimes, force, move |progress| {
+                if progress.phase == "done" {
+                    reused_in.store(progress.reused, Ordering::Relaxed);
+                }
+            })
+            .unwrap();
+        (tracks, next_mtimes, reused.load(Ordering::Relaxed))
+    }
+
+    fn folder_list(dir: &Path) -> Vec<String> {
+        vec![dir.to_string_lossy().to_string()]
     }
 
     fn cache_bytes(folder: &Path, scanned_at: u64) -> Vec<u8> {
@@ -1434,5 +1511,167 @@ mod tests {
         assert_eq!(tracks.len(), 1);
         assert_eq!(tracks[0].title, "新标题");
         assert_eq!(next_mtimes.get(&path_key(&dir.join("album.cue"))), Some(&200));
+    }
+
+    #[test]
+    fn scan_reuses_unchanged_files_and_picks_up_changes() {
+        let dir = temp_dir("scan-incremental");
+        write_wav(&dir.join("a.wav"), 1.0);
+        write_wav(&dir.join("b.wav"), 1.0);
+        let folders = folder_list(&dir);
+        let empty_mtimes = HashMap::new();
+
+        let (first, mtimes, reused) = run_scan(&folders, &[], &empty_mtimes, false);
+        assert_eq!(first.len(), 2);
+        assert_eq!(reused, 0);
+
+        // Second pass: both files are byte-identical, so nothing is parsed.
+        let (second, mtimes, reused) = run_scan(&folders, &first, &mtimes, false);
+        assert_eq!(second.len(), 2);
+        assert_eq!(reused, 2);
+
+        // A new file is parsed while the existing two stay cached.
+        write_wav(&dir.join("c.wav"), 1.0);
+        let (third, mtimes, reused) = run_scan(&folders, &second, &mtimes, false);
+        assert_eq!(third.len(), 3);
+        assert_eq!(reused, 2);
+
+        // A deleted file drops out; the remaining ones are still reused.
+        fs::remove_file(dir.join("a.wav")).unwrap();
+        let (fourth, mtimes, reused) = run_scan(&folders, &third, &mtimes, false);
+        assert_eq!(fourth.len(), 2);
+        assert_eq!(reused, 2);
+
+        // Forced rebuild ignores the cache entirely.
+        let (forced, _mtimes, reused) = run_scan(&folders, &fourth, &mtimes, true);
+        assert_eq!(forced.len(), 2);
+        assert_eq!(reused, 0);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_reuses_cue_tracks_until_the_sheet_changes() {
+        let dir = temp_dir("scan-cue-incremental");
+        let audio = dir.join("album.wav");
+        let cue = dir.join("album.cue");
+        write_wav(&audio, 5.0);
+        write_cue(&cue, "album.wav", &["第一轨", "第二轨"], 2);
+        let folders = folder_list(&dir);
+        let empty_mtimes = HashMap::new();
+
+        let (first, mtimes, reused) = run_scan(&folders, &[], &empty_mtimes, false);
+        assert_eq!(first.len(), 2);
+        assert_eq!(reused, 0);
+        let first_id = first[0].id.clone();
+
+        // Unchanged sheet: virtual tracks come straight from the cache.
+        let (second, mtimes, reused) = run_scan(&folders, &first, &mtimes, false);
+        assert_eq!(second.len(), 2);
+        assert_eq!(reused, 2);
+        assert_eq!(second[0].id, first_id);
+
+        // Touching the sheet (new mtime) forces a reparse of the whole group.
+        write_cue(&cue, "album.wav", &["新第一轨", "新第二轨"], 2);
+        let future = SystemTime::now() + Duration::from_secs(60);
+        fs::File::options()
+            .write(true)
+            .open(&cue)
+            .unwrap()
+            .set_modified(future)
+            .unwrap();
+        let (third, mtimes, reused) = run_scan(&folders, &second, &mtimes, false);
+        assert_eq!(third.len(), 2);
+        assert_eq!(reused, 0);
+        assert_eq!(third[0].title, "新第一轨");
+
+        // Changing the referenced audio also invalidates the cached tracks.
+        fs::write(&audio, b"changed audio bytes").unwrap();
+        let (_fourth, _mtimes, reused) = run_scan(&folders, &third, &mtimes, false);
+        assert_eq!(reused, 0);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_ignores_leftover_temp_file_after_interrupted_write() {
+        let dir = temp_dir("cache-tmp-leftover");
+        let cache = dir.join("library.json");
+        write_cache_atomic(&cache, &cache_bytes(&dir, 11)).unwrap();
+        // A crash between "write tmp" and "rename" leaves the temp file behind;
+        // the previous good index must still load unchanged.
+        fs::write(temp_path(&cache), b"{\"version\": 4, \"tracks\": [").unwrap();
+
+        let state = LibraryState::load(cache);
+        let data = state.data.lock().unwrap();
+        assert_eq!(data.scanned_at, 11);
+    }
+
+    /// Same benchmark against a real folder; set `MOONDOT_BENCH_FOLDER`.
+    #[test]
+    #[ignore = "manual timing benchmark; needs MOONDOT_BENCH_FOLDER"]
+    fn incremental_scan_real_folder() {
+        let Ok(folder) = std::env::var("MOONDOT_BENCH_FOLDER") else {
+            println!("MOONDOT_BENCH_FOLDER 未设置，跳过");
+            return;
+        };
+        if !Path::new(&folder).is_dir() {
+            println!("MOONDOT_BENCH_FOLDER 不存在：{folder}");
+            return;
+        }
+        let folders = vec![folder];
+        let empty_mtimes = HashMap::new();
+
+        let start = Instant::now();
+        let (first, mtimes, reused) = run_scan(&folders, &[], &empty_mtimes, false);
+        let full_scan = start.elapsed();
+        assert_eq!(reused, 0);
+
+        let start = Instant::now();
+        let (second, _mtimes, reused) = run_scan(&folders, &first, &mtimes, false);
+        let incremental_scan = start.elapsed();
+        assert_eq!(second.len(), first.len());
+        assert_eq!(reused, first.len());
+
+        println!(
+            "real folder {:?}: {} tracks | full scan: {full_scan:?} | incremental scan: {incremental_scan:?} | speedup: {:.1}x",
+            folders[0],
+            first.len(),
+            full_scan.as_secs_f64() / incremental_scan.as_secs_f64()
+        );
+    }
+
+    /// Manual timing check for the roadmap's incremental-scan target.
+    ///
+    /// Run with:
+    /// `cargo test --lib incremental_scan_benchmark_10k -- --ignored --nocapture`
+    #[test]
+    #[ignore = "manual timing benchmark"]
+    fn incremental_scan_benchmark_10k() {
+        let dir = temp_dir("bench-10k");
+        let count = 10_000;
+        for index in 0..count {
+            write_wav(&dir.join(format!("track-{index:05}.wav")), 0.05);
+        }
+        let folders = folder_list(&dir);
+        let empty_mtimes = HashMap::new();
+
+        let start = Instant::now();
+        let (first, mtimes, reused) = run_scan(&folders, &[], &empty_mtimes, false);
+        let full_scan = start.elapsed();
+        assert_eq!(first.len(), count);
+        assert_eq!(reused, 0);
+
+        let start = Instant::now();
+        let (second, _mtimes, reused) = run_scan(&folders, &first, &mtimes, false);
+        let incremental_scan = start.elapsed();
+        assert_eq!(second.len(), count);
+        assert_eq!(reused, count);
+
+        println!(
+            "full scan: {full_scan:?} | incremental scan: {incremental_scan:?} | speedup: {:.1}x | reused: {reused}/{count}",
+            full_scan.as_secs_f64() / incremental_scan.as_secs_f64()
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

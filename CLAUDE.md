@@ -80,13 +80,14 @@ licenses/                第三方字体许可证
 
 1. 前端 `library.addFolder()` 调 `tauri-plugin-dialog` 选目录。
 2. `invoke('add_library_folder', { folder })` → `library.rs` 规范化路径、写入 `LibraryData.folders`。
-3. `walkdir` 枚举音频文件，`rayon` 并行解析 `lofty` 元数据。
-4. 同时扫描 `.cue`：解析后把整轨镜像展开成虚拟曲目，原音频文件不再作为整轨重复加入。
+3. `walkdir` 枚举音频文件；每个文件先比对缓存的大小与修改时间，一致就整条复用、跳过 `lofty`，不一致才进 `rayon` 并行解析。复用数与解析数通过 `ScanProgress.reused` 上报。
+4. 同时扫描 `.cue`：解析后把整轨镜像展开成虚拟曲目，原音频文件不再作为整轨重复加入。`.cue` 自身 mtime 与引用音频都没变时直接复用缓存里的虚拟曲目。
 5. 同一轮遍历记录所有目录（包括没有音频的空子文件夹），写入 `LibraryData.folderPaths`；侧栏文件夹树因此能浏览真实目录结构。
-6. 每处理 25 首发出 `library:scan-progress` 事件；前端 `library.ts` 监听并更新进度条。
+6. 每处理 25 首发出 `library:scan-progress` 事件（payload 带 `reused`）；前端 `library.ts` 监听并更新进度条与「复用 N 首」。
 7. 扫描完成后排序、写缓存、返回完整 `LibraryData`。
 
-缓存文件：`{app_data_dir}/library.json`，当前 `version = 3`（v1 没有 `cue` 字段，v2 没有音轨/碟片总数与注释字段）。
+缓存文件：`{app_data_dir}/library.json`，当前 `version = 4`（v1 没有 `cue` 字段，v2 没有音轨/碟片总数与注释字段，v3 没有 `cueMtimes`；v3 缓存会在 `load` 时迁移）。
+写入走 `write_cache_atomic`：先写 `library.json.tmp`，旧的 `library.json` 复制为 `.bak`，再 `rename` 覆盖；`load` 解析失败或版本不支持时回退 `.bak`，都失败才重建空库。
 修改数据结构时**必须**升版本或在 `load` 时做迁移，否则旧缓存会让新字段为 `null`。
 
 ### 播放
@@ -184,7 +185,8 @@ licenses/                第三方字体许可证
 | --- | --- | --- |
 | `get_library` | — | `LibraryData` |
 | `add_library_folder` | `folder` | `LibraryData` |
-| `rescan_library` | — | `LibraryData` |
+| `rescan_library` | — | `LibraryData`（增量，复用未改文件） |
+| `rebuild_library` | — | `LibraryData`（忽略缓存，完整重读） |
 | `remove_library_folder` | `folder` | `LibraryData` |
 | `get_cover` | `path` | `CoverData \| null` |
 | `get_lyrics` | `path` | `LyricsData \| null` |
@@ -314,7 +316,7 @@ pnpm tauri dev
 - [ ] 队列面板：跳播 / 移除 / 清空 / 右键下一首播放；随机与循环下显示正确。
 - [ ] 续播：重启恢复且不自动播放；文件失效降级；开关生效。
 - [ ] 最近播放：记录去重与置顶、重启保留、失效清理、清空确认；随机 / 循环下不异常。
-- [ ] 增量扫描：二次扫描加速有记录；重建索引可用；模拟中断不损坏索引。
+- [x] 增量扫描：二次扫描加速有记录；重建索引可用；模拟中断不损坏索引。（M1，2026-12-09，实测见 `CHANGELOG.md` [Unreleased]；桌面端 GUI 交互未手测）
 - [ ] 新增 localStorage key（`moondot.recent`、`moondot.player`）与缓存版本变更已写入文档且不覆盖旧数据。
 - [ ] 0.1.0 验收清单全部回归通过。
 
