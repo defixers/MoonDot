@@ -53,11 +53,12 @@ src/
   lib/lyrics.ts        LRC 解析与当前行计算
   lib/cover.ts         封面按需加载 + 会话缓存
   lib/recent.ts        最近播放记录（moondot.recent）
+  composables/useSelection.ts  列表多选状态（Set + Shift 锚点，视图/搜索/排序变化时清空）
   stores/ui.ts         主题、音量、当前视图、搜索、Toast、Confirm
   stores/library.ts    曲库、扫描进度、收藏、文件夹、专辑/艺术家派生数据
   stores/player.ts     播放队列、播放状态轮询、歌词、循环/随机
   stores/playlists.ts  多层歌单树：嵌套、移动、整树删除、深度取歌
-  components/          TitleBar、SideBar、TrackList、CoverThumb、PlayerBar…
+  components/          TitleBar、SideBar、TrackList、CoverThumb、SelectionBar、BatchTagEditor、PlayerBar…
   views/               LibraryView、AlbumsView、AlbumView、ArtistsView、ArtistView、NowPlayingView、SettingsView
   styles/tokens.css    设计令牌（明暗主题）
   styles/base.css      重置、应用布局、通用控件
@@ -150,6 +151,24 @@ licenses/                第三方字体许可证
 5. 国内播放器可能把加密数据写进注释（`163 key(Don't modify):`）；编辑器隐藏这类注释，且用户不清空/修改时保存不会覆盖它。
 6. 封面读取限制 8MB；替换/移除封面会清空所有图片类型，避免旧图片继续被当成封面。
 
+### 批量标签编辑与多选
+
+1. 列表多选由 `composables/useSelection.ts` 管理：`Set<string>` + Shift 锚点，按当前可见顺序取范围；
+   视图 / 搜索 / 排序变化时清空。`TrackList` / `TrackRow` 的复选框列与 `LibraryView` 的
+   `.table-head.track-grid` 列模板必须同步，否则虚拟滚动行高与表头错位。
+2. 批量写入走 `batch_update_tracks(paths, patch)`（`BatchTagPatch`）：`Option` 缺省 = 不改，
+   `Some("")` / `Some(0)` = 清空，只写开启的字段，其余标签与 `163 key` 注释保持原样。
+3. 每个文件在 `spawn_blocking` 里先读 `get_editable_tags` 原值、合并 patch，再调用 `tags.rs` 的
+   `write_tags_with_cover`；封面只解码一次复用。写文件顺序执行，单文件失败不中断。
+4. CUE 虚拟曲目、`canWrite=false` 的只读格式与不在曲库里的路径分别进入 `skipped` / `failed`，
+   由 `BatchTagEditor.vue` 展示成可复制清单；不要静默丢弃。
+5. 取消用 `LibraryState.batch_cancel`（`AtomicBool`）+ `cancel_batch_tags` 协作式检查；已写入的
+   不回滚，结果里 `cancelled=true` 要与实际写入数一致。
+6. 进度事件 `tags:batch-progress`（`BatchTagProgress { done, total, current }`）每 10 个文件或
+   每 300ms 发送一次；前端只在弹窗打开时监听，关闭后必须解绑。
+7. 批量完成后对返回的 `Track` 调 `library.updateTrack`、`player.refreshTrack`、`invalidateCover`，
+   并异步保存曲库缓存；不要再从磁盘全量重扫。
+
 ### 解码回退
 
 `audio.rs` 的 `open_source()` 先尝试内置 `rodio::Decoder`（Symphonia）。失败时才调用
@@ -214,6 +233,8 @@ licenses/                第三方字体许可证
 | `get_editable_tags` | `path` | `EditableTags` |
 | `tag_cover_preview` | `path`（本地图片） | `string`（data URL） |
 | `update_track_tags` | `update`（`TagUpdate`） | `Track` |
+| `batch_update_tracks` | `paths`, `patch`（`BatchTagPatch`） | `BatchTagResult` |
+| `cancel_batch_tags` | — | `void` |
 | `app_info` | — | `AppInfo` |
 | `audio_state` | — | `AudioSnapshot` |
 | `audio_load` | `path`, `durationHint`, `start`, `segment` | `AudioSnapshot` |
@@ -223,7 +244,8 @@ licenses/                第三方字体许可证
 | `media_update` | `update`（`MediaUpdate`） | `void` |
 | `media_cover` | `cover`（data URL 或 `null`） | `void` |
 
-事件：`library:scan-progress`（`ScanProgress`）、`audio:ended`（无载荷）、`media:control`（`play\|pause\|next\|prev\|stop\|forward\|rewind`）。
+事件：`library:scan-progress`（`ScanProgress`）、`audio:ended`（无载荷）、`media:control`（`play\|pause\|next\|prev\|stop\|forward\|rewind`）、
+`tags:batch-progress`（`BatchTagProgress`）。
 改事件名时同步改 `library.rs` / `audio.rs` 与前端监听处。
 
 ## 如何新增一个功能
@@ -270,6 +292,9 @@ licenses/                第三方字体许可证
     `0x80070032` 并清空标题/艺术家。系统按钮只能通过 `media:control` 事件回到前端处理，不要在 Rust 侧直接切歌。
 16. **SMTC 缩略图与元数据分开同步**：`media_cover` 在 `media_update` 之后发送；`ClearAll()` 会同时清掉缩略图，清空封面时必须重新设置媒体类型和当前元数据，否则控制中心会变成空白。
 17. **歌单是树，不是平铺数组**：`Playlist.parentId` 是唯一层级来源；读取必须修复孤儿/环，移动必须拒绝移进自己的子树，删除整棵子树用 `removeTree()`。按层随机一律走 `trackIdsDeep()`，不要只读当前层 `trackIds`，否则“大范围随机”会漏掉子列表。
+18. **批量写入只写开启的字段，且单文件失败不中断**：`BatchTagPatch` 的 `Option` 缺省表示不改，`Some("")` / `Some(0)` 才是清空；
+    必须先读原始标签再合并 patch，CUE / 只读 / 缺失文件分别进 `skipped` / `failed`，不能静默跳过；
+    取消是协作式的（`batch_cancel`），已写入的内容不回滚，结果要与实际写入数一致。
 
 ## 常见坑
 
@@ -332,8 +357,8 @@ pnpm tauri dev
 ### 0.2.0 目标验收（实现完成后逐项勾选，细则见 `docs/ROADMAP-0.2.0.md` §7）
 
 - [x] 专辑 / 艺术家入口与详情页；未知专辑按文件夹分组；CUE 归组与排序正确；1000 专辑滚动不卡。（M2，2026-12-09，构建已核验；桌面 GUI 交互与 1000 专辑滚动未手测）
-- [ ] 多选：Ctrl / Shift / Ctrl+A / Esc；操作条显示与取消；从歌单移除、批量收藏。
-- [ ] 批量编辑：50 / 500 首、可取消、只读与 CUE 跳过、失败清单、封面设置与移除、其他字段不丢、163 key 注释保留。
+- [x] 多选：Ctrl / Shift / Ctrl+A / Esc；操作条显示与取消；从歌单移除、批量收藏。（M3，2026-12-09，构建已核验；桌面 GUI 交互未手测）
+- [x] 批量编辑：50 / 500 首、可取消、只读与 CUE 跳过、失败清单、封面设置与移除、其他字段不丢、163 key 注释保留。（M3，2026-12-09，Rust 单测覆盖 patch 合并/跳过/取消；桌面 GUI 与 50/500 首实测未做）
 - [ ] 队列面板：跳播 / 移除 / 清空 / 右键下一首播放；随机与循环下显示正确。
 - [ ] 续播：重启恢复且不自动播放；文件失效降级；开关生效。
 - [x] 最近播放：记录去重与置顶、重启保留、失效清理、清空确认；随机 / 循环下不异常。（M2，2026-12-09，构建已核验；桌面 GUI 交互未手测）

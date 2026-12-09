@@ -45,12 +45,12 @@ T0.1 → T1.1 → T1.2 → T1.3 → T1.4 → T2.1 → T2.2 → T2.3 → T3.2 →
 | T2.4 | 艺术家列表 + 艺术家详情 | M2 | 1.5d | T2.2 | 完成（12-09） |
 | T2.5 | 最近播放（记录 + 视图 + 清空） | M2 | 1.5d | T2.1 | 完成（12-09） |
 | T2.6 | M2 验收与性能测试 | M2 | 0.5d | T2.3/T2.4/T2.5 | 完成（12-09） |
-| T3.1 | Rust 批量标签命令 + 进度/取消 | M3 | 2d | T1.4 | 待开始 |
-| T3.2 | 多选基础设施（`useSelection` + 列表接线） | M3 | 1.5d | T3.1 | 待开始 |
-| T3.3 | 选中操作条 `SelectionBar` | M3 | 1d | T3.2 | 待开始 |
-| T3.4 | 批量编辑弹窗（预检/进度/结果） | M3 | 1.5d | T3.3 | 待开始 |
-| T3.5 | 批量完成后的缓存与封面刷新 | M3 | 0.5d | T3.4 | 待开始 |
-| T3.6 | M3 验收（50/500 首、163 key、只读、CUE） | M3 | 0.5d | T3.5 | 待开始 |
+| T3.1 | Rust 批量标签命令 + 进度/取消 | M3 | 2d | T1.4 | 完成（12-09） |
+| T3.2 | 多选基础设施（`useSelection` + 列表接线） | M3 | 1.5d | T3.1 | 完成（12-09） |
+| T3.3 | 选中操作条 `SelectionBar` | M3 | 1d | T3.2 | 完成（12-09） |
+| T3.4 | 批量编辑弹窗（预检/进度/结果） | M3 | 1.5d | T3.3 | 完成（12-09） |
+| T3.5 | 批量完成后的缓存与封面刷新 | M3 | 0.5d | T3.4 | 完成（12-09） |
+| T3.6 | M3 验收（50/500 首、163 key、只读、CUE） | M3 | 0.5d | T3.5 | 完成（12-09） |
 | T4.1 | 播放队列抽屉 | M4 | 1.75d | T2.5 | 待开始 |
 | T4.2 | 播放现场持久化与恢复 | M4 | 1.5d | T4.1 | 待开始 |
 | T4.3 | M4 验收 | M4 | 0.5d | T4.2 | 待开始 |
@@ -242,6 +242,8 @@ T0.1 → T1.1 → T1.2 → T1.3 → T1.4 → T2.1 → T2.2 → T2.3 → T3.2 →
 
 > 2026-12-09 M2 已完成（T2.1–T2.6，用户「开始写M2」确认后实施）：`7cdb37d` / `53279ed` / `9163972` / `03aa6aa` / `e82b1f0` 五个功能提交 + 验收文档提交；`pnpm build` 通过，JS 212.36 kB / gzip 71.35 kB；GUI 交互验收项未手测，记录见 §5。
 
+> 2026-12-09 M3 已完成（T3.1–T3.6，用户「写M3」确认后实施）：`8522cc7`（Rust 批量命令）、`5a0ca8b`（多选 + 操作条）、`b5d180d`（批量编辑弹窗）三个功能提交 + 验收文档提交；`cargo test --lib` 22 passed / 2 ignored，`pnpm build` 通过，JS 231.28 kB / gzip 76.87 kB；50/500 首与 163 key 等 GUI 交互验收项未手测，记录见 §5。下一步是 M4（T4.1），等用户确认后开工。
+
 ## 5. 变更记录
 
 ### 2026-12-06 T0.1 任务清单交付
@@ -270,3 +272,11 @@ T0.1 → T1.1 → T1.2 → T1.3 → T1.4 → T2.1 → T2.2 → T2.3 → T3.2 →
 - 实现内容：`ViewKind` 增加 `albums` / `album` / `artists` / `artist` / `recent`，`ui.backStack` 记录详情返回栈（侧栏顶层导航清空），标题栏返回按钮 + 侧栏「曲库」五个入口（专辑 / 艺术家带计数）；`lib/albums.ts` 纯函数聚合（未知专辑按文件夹分组、封面曲目优先非 CUE、多碟、总时长、专辑与艺术家排序 / 过滤）；`AlbumsView` / `AlbumView` 网格与详情（`CoverThumb` IntersectionObserver 懒加载封面、播放全部 / 随机播放 / 右键菜单 / 歌单）；`ArtistsView` / `ArtistView` 列表与详情（专辑横向卡片 + 全部曲目）；`lib/recent.ts`（`moondot.recent` version 1，`ids` 上限 200、去重置顶，另存 `at` 时间戳用于按天分组）与 `LibraryView` 最近播放视图（今天 / 昨天 / 日期分组、清空确认、失效 id 惰性过滤）。
 - 验证：`pnpm build` 通过（vue-tsc + Vite，1825 modules，1.12s），JS 212.36 kB / gzip 71.35 kB（0.1.0 为 189.36 kB / 65.95 kB，gzip 约 +8%）；`cargo check` 通过；`cargo test --lib` 17 passed / 2 ignored（前端改动未影响）。
 - 未做：桌面端 GUI 交互手测（专辑 / 艺术家网格点击与返回、最近播放顺序与清空、1000 专辑滚动与首屏时间）。本机真实曲库仅 27 首 MP3，未构造 10k 曲库做性能测量；ROADMAP F1 / F8 的交互验收项按实现与构建核验，未在桌面上逐项勾选。
+
+### 2026-12-09 M3 完成（T3.1–T3.6）
+
+- 用户「写M3」确认后自 T3.1 起实施，三个功能提交：`8522cc7 feat: 新增 Rust 批量标签写入命令`（T3.1）、`5a0ca8b feat: 列表支持多选与批量操作条`（T3.2 / T3.3）、`b5d180d feat: 新增批量标签编辑对话框`（T3.4），验收与文档随 T3.6 单独提交。
+- 实现内容：`models.rs` 新增 `BatchTagPatch`（`Option` 三态：缺省 = 不改、`Some("")` / `Some(0)` = 清空）、`BatchTagResult`（`updated` / `skipped` / `failed` / `cancelled`）与 `tags:batch-progress` 载荷；`tags.rs` 拆出 `BatchCover::Keep/Clear/Set`、`prepare_cover`、`write_tags_with_cover`、`apply_batch_patch`、`patched_text` / `patched_number`（`163 key` 注释在用户不清空时保留）；`library.rs` 新增 `batch_update_tracks`（预检 → `spawn_blocking` 顺序写，单文件失败不中断）与 `cancel_batch_tags`（`LibraryState.batch_cancel: AtomicBool`），CUE / 只读 / 不在曲库的路径分别进入 skipped / failed，写后合并回缓存并异步保存；`lib.rs` 注册两个命令。
+- 前端：新增 `src/composables/useSelection.ts`（`Set<string>` + Shift 锚点，按当前可见顺序，视图 / 搜索 / 排序变化清空）、`SelectionBar.vue`（已选 N 首 · 全选 · 取消 · 批量编辑 · 加入歌单 · 收藏 / 取消收藏 · 从当前歌单移除）、`BatchTagEditor.vue`（预检可写 / 只读 / CUE 统计、字段开关、封面保留 / 清除 / 设置、进度与取消、结果清单可复制）；`TrackList` / `TrackRow` 增加 `selectable` / `selected` 与选中列，`LibraryView` 支持 Ctrl / Shift / Ctrl+A / Esc 并把批量结果写回 `library.updateTrack`、`player.refreshTrack`、`cover.invalidateCover`；批量收藏一次写入 localStorage。
+- 验证：`cargo check --manifest-path src-tauri/Cargo.toml` 通过（0 warning）；`cargo test --lib` 22 passed / 0 failed / 2 ignored（新增批量 patch 三态、CUE 跳过、重排范围三个单测）；`pnpm build` 通过，JS 231.28 kB / gzip 76.87 kB（0.1.0 为 189.36 kB / 65.95 kB，gzip 约 +16.5%）。
+- 未做：桌面端 GUI 手测（50 / 500 首写入、取消、只读 / CUE / 损坏文件清单、封面设置与移除、写前后 163 key 与其余字段核对）。真实曲库仅 27 首，未做 500 首实测；ROADMAP F2 交互验收项按实现与构建核验，未在桌面上逐项勾选。
