@@ -51,6 +51,7 @@ pub fn run() {
             library::get_library,
             library::add_library_folder,
             library::rescan_library,
+            library::rebuild_library,
             library::remove_library_folder,
             library::get_cover,
             library::get_lyrics,

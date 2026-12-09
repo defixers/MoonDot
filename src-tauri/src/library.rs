@@ -811,25 +811,51 @@ pub async fn add_library_folder(
     Ok(commit(&state, data, tracks, folder_paths, cue_mtimes))
 }
 
-#[tauri::command]
-pub async fn rescan_library(
-    app: AppHandle,
-    state: State<'_, LibraryState>,
+/// Rescan the configured roots, reusing unchanged files unless `force` asks for
+/// a full metadata re-read.
+async fn scan_current(
+    app: &AppHandle,
+    state: &LibraryState,
+    force: bool,
 ) -> Result<LibraryData, String> {
     let data = state.data.lock().unwrap().clone();
     if data.folders.is_empty() {
         return Ok(data);
     }
+    let empty_mtimes: HashMap<String, u64> = HashMap::new();
+    let (cached_tracks, cached_mtimes): (&[Track], &HashMap<String, u64>) = if force {
+        (&[], &empty_mtimes)
+    } else {
+        (&data.tracks, &data.cue_mtimes)
+    };
     let (tracks, folder_paths, cue_mtimes) = scan_folders(
-        &app,
+        app,
         &data.folders,
         &data.excluded_folders,
-        &data.tracks,
-        &data.cue_mtimes,
-        false,
+        cached_tracks,
+        cached_mtimes,
+        force,
     )
     .await?;
-    Ok(commit(&state, data, tracks, folder_paths, cue_mtimes))
+    Ok(commit(state, data, tracks, folder_paths, cue_mtimes))
+}
+
+#[tauri::command]
+pub async fn rescan_library(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+) -> Result<LibraryData, String> {
+    scan_current(&app, &state, false).await
+}
+
+/// Ignore the cache and re-read every file. Used from settings when the index
+/// is suspect or metadata changed without a size/mtime change.
+#[tauri::command]
+pub async fn rebuild_library(
+    app: AppHandle,
+    state: State<'_, LibraryState>,
+) -> Result<LibraryData, String> {
+    scan_current(&app, &state, true).await
 }
 
 #[tauri::command]

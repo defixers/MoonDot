@@ -211,6 +211,15 @@ export const useLibraryStore = defineStore('library', () => {
     return runScan(() => api.library.rescan(), '曲库已刷新')
   }
 
+  /** Drop every cached field and read all files again from disk. */
+  async function rebuild(): Promise<boolean> {
+    if (data.value.folders.length === 0) {
+      ui.toast('还没有添加音乐文件夹', 'info')
+      return false
+    }
+    return runScan(() => api.library.rebuild(), '曲库索引已重建')
+  }
+
   async function removeFolder(folder: string) {
     try {
       data.value = await api.library.removeFolder(folder)
@@ -275,6 +284,7 @@ export const useLibraryStore = defineStore('library', () => {
     init,
     addFolder,
     rescan,
+    rebuild,
     removeFolder,
     toggleFavorite,
     isFavorite,

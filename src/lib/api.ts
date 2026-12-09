@@ -22,6 +22,7 @@ export const api = {
     addFolder: (folder: string) =>
       invoke<LibraryData>('add_library_folder', { folder }),
     rescan: () => invoke<LibraryData>('rescan_library'),
+    rebuild: () => invoke<LibraryData>('rebuild_library'),
     removeFolder: (folder: string) =>
       invoke<LibraryData>('remove_library_folder', { folder }),
   },

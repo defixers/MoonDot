@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import {
   Check,
+  Database,
   Folder,
   FolderPlus,
   LoaderCircle,
@@ -84,6 +85,17 @@ async function removeFolder(folder: string) {
   if (ui.view.kind === 'folder' && ui.view.id === folder) {
     ui.navigate({ kind: 'library', title: '全部音乐' })
   }
+}
+
+async function rebuildIndex() {
+  const confirmed = await ui.confirm({
+    title: '重建曲库索引？',
+    message:
+      '会忽略缓存，重新读取全部音乐文件的标签与时长。用于索引异常，或文件内容改动但大小和时间没有变化的情况。',
+    confirmText: '重建',
+  })
+  if (!confirmed) return
+  await library.rebuild()
 }
 </script>
 
@@ -225,6 +237,15 @@ async function removeFolder(folder: string) {
             >
               <RefreshCw :size="15" :class="{ spin: library.scanning }" />
               重新扫描
+            </button>
+            <button
+              class="btn btn-ghost"
+              :disabled="library.scanning || library.data.folders.length === 0"
+              title="忽略缓存，重新读取全部音乐文件"
+              @click="rebuildIndex"
+            >
+              <Database :size="15" />
+              重建曲库索引
             </button>
             <span class="library-total">{{ library.data.tracks.length }} 首歌曲</span>
           </div>
@@ -685,6 +706,7 @@ async function removeFolder(folder: string) {
 
 .folder-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 12px 14px;
