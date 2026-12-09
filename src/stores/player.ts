@@ -34,6 +34,23 @@ export const usePlayerStore = defineStore('player', () => {
   )
   const hasCurrent = computed(() => current.value !== null)
   const hasNext = computed(() => queue.value.length > 1)
+  /** Tracks still waiting behind the current one, in play order. */
+  const upcomingTracks = computed<Track[]>(() =>
+    index.value >= 0 ? queue.value.slice(index.value + 1) : [],
+  )
+  /** Recently played tracks (newest first), deduplicated for the queue panel. */
+  const historyTracks = computed<Track[]>(() => {
+    const seen = new Set<string>()
+    const result: Track[] = []
+    for (let i = history.value.length - 1; i >= 0 && result.length < HISTORY_LIMIT; i -= 1) {
+      const id = history.value[i]
+      if (seen.has(id)) continue
+      seen.add(id)
+      const track = queue.value.find((item) => item.id === id)
+      if (track) result.push(track)
+    }
+    return result
+  })
 
   let tickTimer: number | null = null
   let pollBusy = false
@@ -41,7 +58,9 @@ export const usePlayerStore = defineStore('player', () => {
   let lyricsToken = 0
   let coverToken = 0
   let endedHandled = true
-  let history: number[] = []
+  /** Track ids behind the current one; ids survive queue edits better than indexes. */
+  const history = ref<string[]>([])
+  const HISTORY_LIMIT = 60
   let volumeTimer: number | null = null
   let initialized = false
   const lyricsCache = new Map<string, LyricsData | null>()
@@ -188,11 +207,21 @@ export const usePlayerStore = defineStore('player', () => {
     await loadCurrent(autoplay)
   }
 
+  /** Jump to an absolute queue position (queue panel double click). */
+  function jumpTo(target: number) {
+    if (target < 0 || target >= queue.value.length) return
+    if (target === index.value) {
+      void toggle()
+      return
+    }
+    void select(target, true)
+  }
+
   async function playTracks(tracks: Track[], startIndex = 0) {
     const list = tracks.filter((track) => !!track)
     if (list.length === 0) return
     queue.value = list
-    history = []
+    history.value = []
     await select(clamp(startIndex, 0, list.length - 1), true)
   }
 
@@ -212,7 +241,7 @@ export const usePlayerStore = defineStore('player', () => {
       return
     }
     queue.value = [track]
-    history = []
+    history.value = []
     await select(0, true)
   }
 
@@ -290,7 +319,9 @@ export const usePlayerStore = defineStore('player', () => {
       syncMedia()
       return
     }
-    if (index.value >= 0) history.push(index.value)
+    if (current.value) {
+      history.value = [...history.value, current.value.id].slice(-HISTORY_LIMIT)
+    }
     await select(target, true)
   }
 
@@ -304,13 +335,17 @@ export const usePlayerStore = defineStore('player', () => {
       await seek(0)
       return
     }
-    let target: number
-    if (shuffle.value && history.length > 0) {
-      target = history.pop() ?? 0
-    } else {
-      target = index.value - 1
-      if (target < 0) target = queue.value.length - 1
+    if (shuffle.value && history.value.length > 0) {
+      const lastId = history.value[history.value.length - 1]
+      history.value = history.value.slice(0, -1)
+      const found = queue.value.findIndex((track) => track.id === lastId)
+      if (found >= 0) {
+        await select(found, true)
+        return
+      }
     }
+    let target = index.value - 1
+    if (target < 0) target = queue.value.length - 1
     await select(target, true)
   }
 
@@ -339,7 +374,7 @@ export const usePlayerStore = defineStore('player', () => {
       track,
       ...queue.value.slice(index.value + 1),
     ]
-    history = []
+    history.value = []
     ui.toast('已添加到下一首播放', 'success')
   }
 
@@ -374,7 +409,7 @@ export const usePlayerStore = defineStore('player', () => {
     error.value = null
     lyrics.value = null
     lyricsToken += 1
-    history = []
+    history.value = []
     syncMedia()
   }
 
@@ -403,7 +438,7 @@ export const usePlayerStore = defineStore('player', () => {
 
   function toggleShuffle() {
     shuffle.value = !shuffle.value
-    history = []
+    history.value = []
   }
 
   function handleMediaControl(action: string) {
@@ -489,6 +524,9 @@ export const usePlayerStore = defineStore('player', () => {
     current,
     hasCurrent,
     hasNext,
+    upcomingTracks,
+    historyTracks,
+    jumpTo,
     position,
     duration,
     playing,

@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import {
   Heart,
+  ListMusic,
   ListPlus,
   LoaderCircle,
   MicVocal,
@@ -60,6 +61,12 @@ const repeatTitle = computed(() => {
   if (player.repeat === 'all') return '列表循环'
   return '循环播放：关闭'
 })
+const upcomingCount = computed(() =>
+  Math.max(0, player.queue.length - player.index - 1),
+)
+const queueTitle = computed(() =>
+  upcomingCount.value > 0 ? `播放队列 · 待播 ${upcomingCount.value} 首` : '播放队列',
+)
 
 function onSeekInput(event: Event) {
   const value = Number((event.target as HTMLInputElement).value)
@@ -194,6 +201,17 @@ function openNow() {
     </div>
 
     <div class="player-right">
+      <button
+        class="icon-btn queue-btn"
+        :class="{ 'is-active': ui.queueOpen }"
+        :title="queueTitle"
+        @click="ui.toggleQueue()"
+      >
+        <ListMusic :size="16" />
+        <span v-if="upcomingCount > 0" class="queue-badge">
+          {{ upcomingCount > 99 ? '99+' : upcomingCount }}
+        </span>
+      </button>
       <button
         class="icon-btn lyrics-btn"
         :class="{ 'is-active': ui.view.kind === 'now' }"
@@ -402,6 +420,31 @@ function openNow() {
 
 .volume-range {
   width: 76px;
+}
+
+.queue-btn {
+  position: relative;
+}
+
+.queue-btn.is-active {
+  color: var(--accent);
+}
+
+.queue-badge {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 15px;
+  text-align: center;
+  pointer-events: none;
 }
 
 .lyrics-btn.is-active {

@@ -223,6 +223,19 @@ export const useUiStore = defineStore('ui', () => {
     applyView(target)
   }
 
+  // ---------- queue panel ----------
+  // The queue drawer lives beside the player bar; it is transient UI state, not
+  // persisted. It closes itself after the queue is cleared.
+  const queueOpen = ref(false)
+
+  function toggleQueue() {
+    queueOpen.value = !queueOpen.value
+  }
+
+  function closeQueue() {
+    queueOpen.value = false
+  }
+
   // ---------- toasts ----------
   const toasts = ref<Toast[]>([])
   const timers = new Map<number, number>()
@@ -305,6 +318,7 @@ export const useUiStore = defineStore('ui', () => {
     lastListView,
     backStack,
     search,
+    queueOpen,
     isTopLevel,
     isList,
     toasts,
@@ -321,6 +335,8 @@ export const useUiStore = defineStore('ui', () => {
     openNow,
     openSettings,
     back,
+    toggleQueue,
+    closeQueue,
     toast,
     dismissToast,
     confirm,

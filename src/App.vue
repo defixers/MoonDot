@@ -4,6 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import SideBar from './components/SideBar.vue'
 import TitleBar from './components/TitleBar.vue'
 import PlayerBar from './components/PlayerBar.vue'
+import QueuePanel from './components/QueuePanel.vue'
 import ToastStack from './components/ToastStack.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import TagEditor from './components/TagEditor.vue'
@@ -115,6 +116,7 @@ onBeforeUnmount(() => {
       </section>
     </div>
     <PlayerBar />
+    <QueuePanel v-if="ui.queueOpen" />
   </div>
   <ToastStack />
   <ConfirmDialog />
