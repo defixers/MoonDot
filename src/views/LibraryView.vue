@@ -20,7 +20,9 @@ import ContextMenu from '../components/ContextMenu.vue'
 import MoonLogo from '../components/MoonLogo.vue'
 import PlaylistPicker from '../components/PlaylistPicker.vue'
 import TrackList from '../components/TrackList.vue'
+import TrackRow from '../components/TrackRow.vue'
 import { folderLabel } from '../lib/format'
+import { clearRecent, recentDayLabel, recentEntries } from '../lib/recent'
 import { useLibraryStore } from '../stores/library'
 import { usePlayerStore } from '../stores/player'
 import { usePlaylistsStore } from '../stores/playlists'
@@ -55,6 +57,15 @@ const canRemoveFolder = computed(
   () => ui.view.kind === 'folder' && !!ui.view.id && library.isFolderRoot(ui.view.id),
 )
 
+const recentRows = computed(() =>
+  recentEntries.value
+    .map((entry) => ({ entry, track: library.trackById(entry.id) }))
+    .filter(
+      (row): row is { entry: (typeof recentEntries.value)[number]; track: Track } =>
+        !!row.track,
+    ),
+)
+
 const baseTracks = computed<Track[]>(() => {
   if (ui.view.kind === 'favorites') {
     return library.data.tracks.filter((track) => library.favoriteSet.has(track.id))
@@ -68,9 +79,8 @@ const baseTracks = computed<Track[]>(() => {
       .map((id) => library.trackById(id))
       .filter((track): track is Track => !!track)
   }
-  // Filled in by the recent-playback feature (T2.5); keep the page empty
-  // until then so it never pretends the whole library is recent.
-  if (ui.view.kind === 'recent') return []
+  // Keep the stored order (newest first); sort / search are applied on top.
+  if (ui.view.kind === 'recent') return recentRows.value.map((row) => row.track)
   return library.data.tracks
 })
 
@@ -118,6 +128,40 @@ const title = computed(() => {
   return '全部音乐'
 })
 
+/** Recent view keeps the stored newest-first order but groups rows by day. */
+const recentGroups = computed(() => {
+  const query = ui.search.trim().toLowerCase()
+  const groups: { label: string; rows: { track: Track; index: number }[] }[] = []
+  let position = 0
+  for (const row of recentRows.value) {
+    if (query) {
+      const haystack = [row.track.title, row.track.artist, row.track.album]
+        .join(' ')
+        .toLowerCase()
+      if (!haystack.includes(query)) continue
+    }
+    const label = recentDayLabel(row.entry.playedAt)
+    const last = groups[groups.length - 1]
+    const item = { track: row.track, index: position }
+    position += 1
+    if (last && last.label === label) last.rows.push(item)
+    else groups.push({ label, rows: [item] })
+  }
+  return groups
+})
+
+async function clearRecentHistory() {
+  const confirmed = await ui.confirm({
+    title: '清空最近播放记录？',
+    message: '只会清空播放历史，不会影响曲库中的音乐文件。',
+    confirmText: '清空',
+    danger: true,
+  })
+  if (!confirmed) return
+  clearRecent()
+  ui.toast('最近播放记录已清空', 'success')
+}
+
 const eyebrow = computed(() => {
   if (ui.view.kind === 'favorites') return '曲库'
   if (ui.view.kind === 'playlist') return '播放列表'
@@ -134,7 +178,6 @@ const emptyKind = computed(() => {
   if (ui.view.kind === 'library' && library.data.folders.length === 0) return 'no-folders'
   if (library.scanning && displayTracks.value.length === 0) return 'scanning'
   if (ui.search.trim()) return 'search'
-  if (ui.view.kind === 'recent') return 'recent'
   if (ui.view.kind === 'favorites') return 'favorites'
   if (ui.view.kind === 'playlist') return 'playlist'
   if (ui.view.kind === 'folder') return 'folder'
@@ -284,7 +327,7 @@ async function addFolder() {
         </div>
 
         <div class="header-actions">
-          <label class="sort-field" title="排序">
+          <label v-if="ui.view.kind !== 'recent'" class="sort-field" title="排序">
             <ArrowUpDown :size="14" />
             <select v-model="sortKey" class="sort-select">
               <option v-for="option in sortOptions" :key="option.value" :value="option.value">
@@ -292,6 +335,16 @@ async function addFolder() {
               </option>
             </select>
           </label>
+
+          <button
+            v-if="ui.view.kind === 'recent'"
+            class="btn btn-ghost"
+            :disabled="recentEntries.length === 0"
+            @click="clearRecentHistory"
+          >
+            <Trash2 :size="15" />
+            清空记录
+          </button>
 
           <button
             v-if="ui.view.kind === 'library'"
@@ -361,7 +414,40 @@ async function addFolder() {
       </div>
     </header>
 
-    <div class="table-area">
+    <div v-if="ui.view.kind === 'recent'" class="recent-area">
+      <div v-if="displayTracks.length > 0" class="recent-scroll scroll-area">
+        <section v-for="group in recentGroups" :key="group.label" class="recent-group">
+          <h2 class="recent-day">{{ group.label }}</h2>
+          <TrackRow
+            v-for="row in group.rows"
+            :key="row.track.id"
+            :track="row.track"
+            :index="row.index"
+            :active="player.current?.id === row.track.id"
+            :playing="player.playing"
+            :favorite="library.favoriteSet.has(row.track.id)"
+            @play="onPlay"
+            @favorite="toggleFavorite"
+            @contextmenu="openContext"
+          />
+        </section>
+      </div>
+
+      <div v-else class="empty-state">
+        <template v-if="ui.search.trim()">
+          <Search :size="28" class="muted-icon" />
+          <h2>没有找到匹配的歌曲</h2>
+          <button class="btn btn-ghost" @click="ui.search = ''">清除搜索</button>
+        </template>
+        <template v-else>
+          <History :size="28" class="muted-icon" />
+          <h2>最近播放为空</h2>
+          <p>播放过的歌曲会出现在这里。</p>
+        </template>
+      </div>
+    </div>
+
+    <div v-else class="table-area">
       <div v-if="displayTracks.length > 0" class="table-head track-grid">
         <span class="head-index">#</span>
         <span>标题</span>
@@ -399,11 +485,6 @@ async function addFolder() {
           <Search :size="28" class="muted-icon" />
           <h2>没有找到匹配的歌曲</h2>
           <button class="btn btn-ghost" @click="ui.search = ''">清除搜索</button>
-        </template>
-        <template v-else-if="emptyKind === 'recent'">
-          <History :size="28" class="muted-icon" />
-          <h2>最近播放为空</h2>
-          <p>播放过的歌曲会出现在这里。</p>
         </template>
         <template v-else-if="emptyKind === 'favorites'">
           <Heart :size="28" class="muted-icon" />
@@ -646,6 +727,36 @@ h1 {
 
 .empty-state .btn {
   margin-top: 8px;
+}
+
+.recent-area {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.recent-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 2px 2px 24px;
+  scrollbar-gutter: stable;
+}
+
+.recent-group {
+  margin-bottom: 10px;
+}
+
+.recent-day {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 3px 6px;
+  background: var(--bg-app);
+  color: var(--text-tertiary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
 }
 
 .muted-icon {

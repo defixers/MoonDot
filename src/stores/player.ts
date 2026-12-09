@@ -5,6 +5,7 @@ import { api } from '../lib/api'
 import { getCover } from '../lib/cover'
 import { isTauri } from '../lib/env'
 import { clamp } from '../lib/format'
+import { recordRecent } from '../lib/recent'
 import type { LyricsData, RepeatMode, Track } from '../types'
 import { useUiStore } from './ui'
 
@@ -157,6 +158,9 @@ export const usePlayerStore = defineStore('player', () => {
         await api.audio.play()
         playing.value = true
         startTicker()
+        // Only a track that actually started playing belongs in the history;
+        // a stale load token means the user already moved on.
+        if (token === loadToken) recordRecent(track.id)
       } else {
         // Loading always starts the native player; keep the paused selection
         // actually paused so the play button remains truthful.
