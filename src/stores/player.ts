@@ -1,12 +1,14 @@
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { listen } from '@tauri-apps/api/event'
 import { api } from '../lib/api'
 import { getCover } from '../lib/cover'
 import { isTauri } from '../lib/env'
 import { clamp } from '../lib/format'
+import { readPlayerState, writePlayerState, clearPlayerState } from '../lib/player-state'
 import { recordRecent } from '../lib/recent'
 import type { LyricsData, RepeatMode, Track } from '../types'
+import { useLibraryStore } from './library'
 import { useUiStore } from './ui'
 
 function messageOf(error: unknown): string {
@@ -62,7 +64,9 @@ export const usePlayerStore = defineStore('player', () => {
   const history = ref<string[]>([])
   const HISTORY_LIMIT = 60
   let volumeTimer: number | null = null
+  let stateTimer: number | null = null
   let initialized = false
+  let restored = false
   const lyricsCache = new Map<string, LyricsData | null>()
 
   /**
@@ -101,12 +105,45 @@ export const usePlayerStore = defineStore('player', () => {
   function startTicker() {
     if (tickTimer !== null) return
     tickTimer = window.setInterval(() => void poll(), 250)
+    startStateTimer()
   }
 
   function stopTicker() {
     if (tickTimer === null) return
     window.clearInterval(tickTimer)
     tickTimer = null
+    stopStateTimer()
+  }
+
+  /**
+   * Persist the live queue and position every few seconds while playing, plus
+   * on pause/seek/queue edits so a crash or a hard close still resumes close
+   * to where the user left off.
+   */
+  function persistState() {
+    if (!ui.rememberProgress || !isTauri) return
+    if (queue.value.length === 0 || index.value < 0) {
+      clearPlayerState()
+      return
+    }
+    writePlayerState({
+      trackIds: queue.value.map((track) => track.id),
+      index: index.value,
+      position: position.value,
+      repeat: repeat.value,
+      shuffle: shuffle.value,
+    })
+  }
+
+  function startStateTimer() {
+    if (stateTimer !== null) return
+    stateTimer = window.setInterval(persistState, 5000)
+  }
+
+  function stopStateTimer() {
+    if (stateTimer === null) return
+    window.clearInterval(stateTimer)
+    stateTimer = null
   }
 
   async function poll() {
@@ -151,7 +188,7 @@ export const usePlayerStore = defineStore('player', () => {
     }
   }
 
-  async function loadCurrent(autoplay: boolean) {
+  async function loadCurrent(autoplay: boolean, quiet = false) {
     const track = current.value
     if (!track) return
     const token = ++loadToken
@@ -190,12 +227,15 @@ export const usePlayerStore = defineStore('player', () => {
       void loadLyrics(track)
       void poll()
       syncMedia()
+      persistState()
     } catch (cause) {
       if (token !== loadToken) return
       playing.value = false
       error.value = messageOf(cause)
       syncMedia()
-      ui.toast(`无法播放「${track.title}」：${messageOf(cause)}`, 'error', 5000)
+      // Silent when restoring a dead file: the caller degrades instead of
+      // interrupting launch with a toast the user did not ask for.
+      if (!quiet) ui.toast(`无法播放「${track.title}」：${messageOf(cause)}`, 'error', 5000)
     } finally {
       if (token === loadToken) loading.value = false
     }
@@ -258,6 +298,7 @@ export const usePlayerStore = defineStore('player', () => {
         await poll()
         stopTicker()
         syncMedia()
+        persistState()
       } else {
         if (error.value) {
           await loadCurrent(true)
@@ -273,6 +314,7 @@ export const usePlayerStore = defineStore('player', () => {
         playing.value = true
         startTicker()
         syncMedia()
+        persistState()
       }
     } catch (cause) {
       ui.toast(messageOf(cause), 'error')
@@ -287,6 +329,7 @@ export const usePlayerStore = defineStore('player', () => {
       await api.audio.seek(target)
       await poll()
       syncMedia()
+      persistState()
     } catch (cause) {
       ui.toast(messageOf(cause), 'error')
     }
@@ -362,6 +405,7 @@ export const usePlayerStore = defineStore('player', () => {
     position.value = duration.value
     stopTicker()
     syncMedia()
+    persistState()
   }
 
   function playNextInQueue(track: Track) {
@@ -376,6 +420,7 @@ export const usePlayerStore = defineStore('player', () => {
     ]
     history.value = []
     ui.toast('已添加到下一首播放', 'success')
+    persistState()
   }
 
   function removeFromQueue(trackId: string) {
@@ -391,6 +436,7 @@ export const usePlayerStore = defineStore('player', () => {
       index.value = Math.min(index.value, queue.value.length - 1)
       void loadCurrent(playing.value)
     }
+    persistState()
   }
 
   async function clearQueue() {
@@ -411,6 +457,7 @@ export const usePlayerStore = defineStore('player', () => {
     lyricsToken += 1
     history.value = []
     syncMedia()
+    persistState()
   }
 
   function setVolume(value: number) {
@@ -483,6 +530,7 @@ export const usePlayerStore = defineStore('player', () => {
     }
     stopTicker()
     syncMedia()
+    persistState()
   }
 
   async function initialize() {
@@ -498,7 +546,71 @@ export const usePlayerStore = defineStore('player', () => {
         handleMediaControl(event.payload)
       }).catch(() => undefined)
     }
+    // Flush the position on close; the 5s interval covers crashes in between.
+    window.addEventListener('beforeunload', persistState)
+    window.addEventListener('pagehide', persistState)
+    watch(
+      () => ui.rememberProgress,
+      (enabled) => {
+        if (enabled) persistState()
+        else clearPlayerState()
+      },
+    )
     syncMedia()
+  }
+
+  /**
+   * Restore the previous session once the library is loaded. The track is
+   * loaded paused — reopening the app should never startle the user with sound.
+   * Missing ids are dropped; a track whose file disappeared is skipped instead
+   * of failing the whole restore.
+   */
+  async function restoreState() {
+    if (restored) return
+    restored = true
+    if (!isTauri) return
+    if (!ui.rememberProgress) {
+      clearPlayerState()
+      return
+    }
+    const saved = readPlayerState()
+    if (!saved) return
+    const library = useLibraryStore()
+    const resolved = saved.trackIds
+      .map((id) => library.trackById(id))
+      .filter((track): track is Track => !!track)
+    if (resolved.length === 0) {
+      clearPlayerState()
+      return
+    }
+    repeat.value = saved.repeat
+    shuffle.value = saved.shuffle
+    queue.value = resolved
+    history.value = []
+    let target = Math.min(saved.index, resolved.length - 1)
+    for (let attempt = 0; attempt < resolved.length; attempt += 1) {
+      index.value = Math.min(target, queue.value.length - 1)
+      if (index.value < 0) break
+      await loadCurrent(false, true)
+      if (!error.value) break
+      queue.value = queue.value.filter((_, i) => i !== index.value)
+      target = Math.min(index.value, queue.value.length - 1)
+      if (queue.value.length === 0) break
+    }
+    if (queue.value.length === 0 || !current.value || error.value) {
+      queue.value = []
+      index.value = -1
+      position.value = 0
+      duration.value = 0
+      loading.value = false
+      error.value = null
+      stopTicker()
+      syncMedia()
+      clearPlayerState()
+      return
+    }
+    if (saved.position > 0.5) await seek(saved.position)
+    persistState()
   }
 
   function titleFor(track: Track): string {
@@ -537,6 +649,7 @@ export const usePlayerStore = defineStore('player', () => {
     lyrics,
     lyricsLoading,
     initialize,
+    restoreState,
     playTracks,
     playTrack,
     toggle,

@@ -20,6 +20,7 @@ interface PersistedUi {
   muted?: boolean
   accent?: string | null
   density?: Density
+  rememberProgress?: boolean
 }
 
 const DENSITIES: Density[] = ['compact', 'standard', 'spacious']
@@ -169,6 +170,15 @@ export const useUiStore = defineStore('ui', () => {
     }
   }
 
+  // ---------- playback session ----------
+  // Restore the last track/queue/position on launch. Defaults to on; turning it
+  // off also drops the stored state so nothing lingers in localStorage.
+  const rememberProgress = ref(saved.rememberProgress ?? true)
+
+  function setRememberProgress(value: boolean) {
+    rememberProgress.value = value
+  }
+
   // ---------- navigation ----------
   // Searchable track lists; these keep `lastListView` so back from Now Playing
   // or Settings always lands on a browsable list.
@@ -285,7 +295,7 @@ export const useUiStore = defineStore('ui', () => {
   }
 
   watch(
-    [themeMode, volume, muted, accent, density],
+    [themeMode, volume, muted, accent, density, rememberProgress],
     () => {
       try {
         localStorage.setItem(
@@ -296,6 +306,7 @@ export const useUiStore = defineStore('ui', () => {
             muted: muted.value,
             accent: accent.value,
             density: density.value,
+            rememberProgress: rememberProgress.value,
           } satisfies PersistedUi),
         )
       } catch {
@@ -314,6 +325,7 @@ export const useUiStore = defineStore('ui', () => {
     muted,
     effectiveVolume,
     lastVolume,
+    rememberProgress,
     view,
     lastListView,
     backStack,
@@ -331,6 +343,7 @@ export const useUiStore = defineStore('ui', () => {
     setDensity,
     setVolume,
     toggleMute,
+    setRememberProgress,
     navigate,
     openNow,
     openSettings,

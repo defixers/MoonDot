@@ -84,8 +84,13 @@ watch(
 
 onMounted(async () => {
   ui.initTheme()
-  library.init()
   player.initialize()
+  // Restore only after the library is loaded so saved track ids can resolve;
+  // a failed restore must never block the shell from showing.
+  library
+    .init()
+    .then(() => player.restoreState())
+    .catch(() => undefined)
   window.addEventListener('keydown', handleKeydown)
 
   try {

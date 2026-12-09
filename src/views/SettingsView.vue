@@ -258,6 +258,32 @@ async function rebuildIndex() {
 
       <section class="settings-section">
         <div class="section-head">
+          <h2>播放</h2>
+        </div>
+        <div class="card preference-card">
+          <div class="preference-row">
+            <div class="preference-copy">
+              <span class="preference-label">记住播放进度</span>
+              <span class="preference-hint">
+                退出后再次打开，恢复上次的曲目、队列与进度；恢复时保持暂停，不会自动出声。
+              </span>
+            </div>
+            <button
+              class="switch"
+              :class="{ 'is-on': ui.rememberProgress }"
+              role="switch"
+              :aria-checked="ui.rememberProgress"
+              title="记住播放进度"
+              @click="ui.setRememberProgress(!ui.rememberProgress)"
+            >
+              <span class="switch-thumb" />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <div class="section-head">
           <h2>快捷键</h2>
         </div>
         <div class="card shortcut-card">
@@ -718,6 +744,41 @@ async function rebuildIndex() {
   margin-left: auto;
   color: var(--text-tertiary);
   font-size: var(--text-xs);
+}
+
+.switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border-radius: var(--radius-full);
+  background: var(--bg-input);
+  box-shadow: inset 0 0 0 1px var(--border);
+  flex: none;
+  transition:
+    background var(--duration-fast) var(--ease),
+    box-shadow var(--duration-fast) var(--ease);
+}
+
+.switch.is-on {
+  background: var(--accent);
+  box-shadow: none;
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.switch.is-on .switch-thumb {
+  transform: translateX(16px);
 }
 
 .format-note {
