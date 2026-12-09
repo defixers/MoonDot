@@ -131,6 +131,45 @@ export interface TagUpdate {
   cover: CoverUpdate
 }
 
+/**
+ * Partial edits for batch operations. Omitted fields are left untouched;
+ * text fields sent as `''` clear the tag, number fields sent as `0` clear it.
+ */
+export interface BatchTagPatch {
+  album?: string
+  albumArtist?: string
+  genre?: string
+  comment?: string
+  year?: number
+  discNo?: number
+  discTotal?: number
+  cover?: CoverUpdate
+  renumberTracks?: boolean
+}
+
+export interface BatchSkipped {
+  path: string
+  reason: string
+}
+
+export interface BatchFailed {
+  path: string
+  error: string
+}
+
+export interface BatchTagResult {
+  updated: Track[]
+  skipped: BatchSkipped[]
+  failed: BatchFailed[]
+  cancelled: boolean
+}
+
+export interface BatchTagProgress {
+  done: number
+  total: number
+  current: string
+}
+
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type ResolvedTheme = 'light' | 'dark'
 export type Density = 'compact' | 'standard' | 'spacious'

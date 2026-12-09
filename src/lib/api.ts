@@ -2,6 +2,8 @@ import { invoke } from '@tauri-apps/api/core'
 import type {
   AppInfo,
   AudioSnapshot,
+  BatchTagPatch,
+  BatchTagResult,
   CoverData,
   EditableTags,
   LibraryData,
@@ -54,6 +56,9 @@ export const api = {
       invoke<string>('tag_cover_preview', { path }),
     save: (update: TagUpdate) =>
       invoke<Track>('update_track_tags', { update }),
+    batchSave: (paths: string[], patch: BatchTagPatch) =>
+      invoke<BatchTagResult>('batch_update_tracks', { paths, patch }),
+    cancelBatch: () => invoke<void>('cancel_batch_tags'),
   },
   appInfo: () => invoke<AppInfo>('app_info'),
   media: {

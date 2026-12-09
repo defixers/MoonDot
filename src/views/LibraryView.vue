@@ -17,6 +17,7 @@ import {
   Trash2,
 } from 'lucide-vue-next'
 import { revealItemInDir } from '@tauri-apps/plugin-opener'
+import BatchTagEditor from '../components/BatchTagEditor.vue'
 import ContextMenu from '../components/ContextMenu.vue'
 import MoonLogo from '../components/MoonLogo.vue'
 import PlaylistPicker from '../components/PlaylistPicker.vue'
@@ -42,6 +43,7 @@ const ui = useUiStore()
 const sortKey = ref<SortKey>('default')
 const menu = ref<{ x: number; y: number; track: Track } | null>(null)
 const pickerTracks = ref<Track[] | null>(null)
+const batchTracks = ref<Track[] | null>(null)
 
 const sortOptions: { value: SortKey; label: string }[] = [
   { value: 'default', label: '默认排序' },
@@ -274,6 +276,16 @@ function toggleSelectAll() {
 function addSelectionToPlaylist() {
   if (selectedTracks.value.length === 0) return
   pickerTracks.value = [...selectedTracks.value]
+}
+
+function openBatchEditor() {
+  if (selectedTracks.value.length === 0) return
+  batchTracks.value = [...selectedTracks.value]
+}
+
+function closeBatchEditor() {
+  batchTracks.value = null
+  selection.clear()
 }
 
 function toggleSelectionFavorite() {
@@ -623,6 +635,7 @@ async function addFolder() {
       :removable="removableSelection"
       @clear="selection.clear"
       @select-all="selection.selectAll"
+      @edit="openBatchEditor"
       @playlist="addSelectionToPlaylist"
       @toggle-favorite="toggleSelectionFavorite"
       @remove="removeSelectionFromPlaylist"
@@ -636,6 +649,7 @@ async function addFolder() {
       @select="onMenuSelect"
       @close="menu = null"
     />
+    <BatchTagEditor v-if="batchTracks" :tracks="batchTracks" @close="closeBatchEditor" />
     <PlaylistPicker
       v-if="pickerTracks"
       :tracks="pickerTracks"

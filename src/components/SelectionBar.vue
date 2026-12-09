@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { CheckCheck, Heart, ListPlus, Trash2, X } from 'lucide-vue-next'
+import { CheckCheck, Heart, ListPlus, Pencil, Trash2, X } from 'lucide-vue-next'
 
 defineProps<{
   count: number
@@ -12,6 +12,7 @@ defineProps<{
 const emit = defineEmits<{
   clear: []
   selectAll: []
+  edit: []
   playlist: []
   toggleFavorite: []
   remove: []
@@ -33,6 +34,10 @@ const emit = defineEmits<{
       </div>
 
       <div class="selection-actions">
+        <button class="btn btn-soft btn-sm" @click="emit('edit')">
+          <Pencil :size="14" />
+          批量编辑
+        </button>
         <button class="btn btn-ghost btn-sm" @click="emit('playlist')">
           <ListPlus :size="14" />
           加入歌单
