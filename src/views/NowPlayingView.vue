@@ -83,10 +83,6 @@ function seekToLine(time: number) {
   void player.seek(time)
 }
 
-function togglePlay() {
-  void player.toggle()
-}
-
 function editCurrent() {
   if (current.value) ui.editTags(current.value)
 }
@@ -169,10 +165,6 @@ watch(
             >
               <Pencil :size="14" />
               编辑标签
-            </button>
-            <button class="btn btn-soft btn-sm" @click="togglePlay">
-              <LoaderCircle v-if="player.loading" :size="14" class="spin" />
-              <template v-else>{{ player.playing ? '暂停' : '播放' }}</template>
             </button>
           </div>
         </div>

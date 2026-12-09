@@ -116,7 +116,7 @@ onUnmounted(() => {
 
 <template>
   <header class="titlebar" data-tauri-drag-region @dblclick="onDoubleClick">
-    <div class="titlebar-left">
+    <div class="titlebar-left" data-tauri-drag-region>
       <button
         v-if="showBack"
         class="icon-btn back"
@@ -125,7 +125,11 @@ onUnmounted(() => {
       >
         <ArrowLeft :size="16" />
       </button>
-      <span v-if="!supportsSearch" class="titlebar-label">{{ ui.view.title }}</span>
+      <span
+        v-if="!supportsSearch"
+        class="titlebar-label"
+        data-tauri-drag-region
+      >{{ ui.view.title }}</span>
 
       <label v-else class="field search-field">
         <Search :size="15" />

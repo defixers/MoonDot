@@ -36,7 +36,7 @@ function close() {
   ui.closeQueue()
 }
 
-/** Double click jumps play to the row; right click opens the queue actions. */
+/** Clicking a row switches playback to it; right click opens the queue actions. */
 function playAt(index: number) {
   player.jumpTo(index)
 }
@@ -155,7 +155,7 @@ onUnmounted(() => {
                 :key="`${track.id}-${offset}`"
                 class="queue-row"
                 :title="`${track.title} · ${track.artist || '未知艺术家'}`"
-                @dblclick="playAt(player.index + 1 + offset)"
+                @click="playAt(player.index + 1 + offset)"
                 @contextmenu="openMenu($event, track)"
               >
                 <span class="row-index">{{ player.index + 2 + offset }}</span>
@@ -181,7 +181,7 @@ onUnmounted(() => {
                   :key="track.id"
                   class="queue-row history-row"
                   :title="`${track.title} · ${track.artist || '未知艺术家'}`"
-                  @dblclick="playHistory(track)"
+                  @click="playHistory(track)"
                 >
                   <span class="row-index">
                     <Clock3 :size="12" />
@@ -301,7 +301,7 @@ onUnmounted(() => {
   min-height: 36px;
   padding: 0 8px;
   border-radius: var(--radius-sm);
-  cursor: default;
+  cursor: pointer;
   user-select: none;
 }
 
