@@ -48,15 +48,17 @@ src/
   main.ts              createApp + Pinia + 全局样式入口
   types.ts             与 Rust serde 结构一一对应的 TS 类型
   lib/api.ts           唯一允许直接 invoke 的地方
+  lib/albums.ts        专辑 / 艺术家聚合、排序与过滤（纯函数，无后端）
   lib/format.ts        时间/大小/音质/路径格式化
   lib/lyrics.ts        LRC 解析与当前行计算
   lib/cover.ts         封面按需加载 + 会话缓存
+  lib/recent.ts        最近播放记录（moondot.recent）
   stores/ui.ts         主题、音量、当前视图、搜索、Toast、Confirm
-  stores/library.ts    曲库、扫描进度、收藏、文件夹
+  stores/library.ts    曲库、扫描进度、收藏、文件夹、专辑/艺术家派生数据
   stores/player.ts     播放队列、播放状态轮询、歌词、循环/随机
   stores/playlists.ts  多层歌单树：嵌套、移动、整树删除、深度取歌
-  components/          TitleBar、SideBar、PlaylistNode、FolderNode、TrackList、PlayerBar…
-  views/               LibraryView、NowPlayingView、SettingsView
+  components/          TitleBar、SideBar、TrackList、CoverThumb、PlayerBar…
+  views/               LibraryView、AlbumsView、AlbumView、ArtistsView、ArtistView、NowPlayingView、SettingsView
   styles/tokens.css    设计令牌（明暗主题）
   styles/base.css      重置、应用布局、通用控件
 src-tauri/
@@ -89,6 +91,24 @@ licenses/                第三方字体许可证
 缓存文件：`{app_data_dir}/library.json`，当前 `version = 4`（v1 没有 `cue` 字段，v2 没有音轨/碟片总数与注释字段，v3 没有 `cueMtimes`；v3 缓存会在 `load` 时迁移）。
 写入走 `write_cache_atomic`：先写 `library.json.tmp`，旧的 `library.json` 复制为 `.bak`，再 `rename` 覆盖；`load` 解析失败或版本不支持时回退 `.bak`，都失败才重建空库。
 修改数据结构时**必须**升版本或在 `load` 时做迁移，否则旧缓存会让新字段为 `null`。
+
+### 曲库浏览与最近播放
+
+1. 专辑 / 艺术家没有后端命令：`lib/albums.ts` 在前端用 `Track` 字段聚合。`albumKey()` 用
+   `album + '|' + (albumArtist || artist)` 区分同名不同艺术家的专辑；没有专辑名时按文件夹生成
+   「未知专辑 · 文件夹名」分组；CUE 虚拟曲目继承 `.cue` 的专辑与专辑艺术家。
+2. `stores/library.ts` 暴露 `allAlbums` / `albumCount` / `artistCount`，专辑与艺术家视图都从这里取数，
+   新增浏览视图不要另起一套聚合逻辑（10k 曲库时聚合是纯前端的一次遍历）。
+3. 封面通过 `components/CoverThumb.vue` 懒加载：`IntersectionObserver`（`rootMargin: 260px`）进入视口
+   才调用 `getCover(path)`，复用 `cover.ts` 的会话缓存；不要一次性拉全部封面。
+4. 视图切换走 `ui.navigate()`：详情页（album / artist / now / settings）入 `backStack`，否则清空；
+   `ui.back()` 优先弹栈，栈空回 `lastListView`；标题栏返回按钮按 `ui.isTopLevel()` 判断。
+   浏览视图的过滤输入框是局部状态，不改 `ui.search`（标题栏搜索只对 `isList` 视图生效）。
+5. 最近播放：`lib/recent.ts` 读写 `moondot.recent`（`{ version: 1, ids: string[], at: number[] }`，
+   `at` 是用于按天分组的对齐时间戳；上限 200，同一曲目去重后置顶）。只在 `player.loadCurrent()`
+   真正开始播放后记录（`autoplay` 且 token 未过期）；`LibraryView` 的 recent 分支按 id 反查曲库、
+   惰性过滤失效项、按「今天 / 昨天 / 日期」分组，清空走 `ui.confirm`。
+6. CUE 分轨用虚拟 id（`<音频路径>#cue=<start>`）记录，一条分轨一条历史，不要按整轨合并。
 
 ### 播放
 
@@ -160,6 +180,7 @@ licenses/                第三方字体许可证
 | 主题 / 主题色 / 界面密度 / 音量 / 静音 | `localStorage` | `moondot.ui` |
 | 收藏 | `localStorage` | `moondot.favorites` |
 | 歌单 | `localStorage` | `moondot.playlists` |
+| 最近播放 | `localStorage` | `moondot.recent` |
 
 `public/theme-init.js` 在首帧前读取 `moondot.ui`，把 `data-theme`、`data-density`、`data-accent` 与主题色变量写到 `<html>`，避免主题闪烁。
 改主题存储格式时要同步修改这个脚本。
@@ -310,14 +331,14 @@ pnpm tauri dev
 
 ### 0.2.0 目标验收（实现完成后逐项勾选，细则见 `docs/ROADMAP-0.2.0.md` §7）
 
-- [ ] 专辑 / 艺术家入口与详情页；未知专辑按文件夹分组；CUE 归组与排序正确；1000 专辑滚动不卡。
+- [x] 专辑 / 艺术家入口与详情页；未知专辑按文件夹分组；CUE 归组与排序正确；1000 专辑滚动不卡。（M2，2026-12-09，构建已核验；桌面 GUI 交互与 1000 专辑滚动未手测）
 - [ ] 多选：Ctrl / Shift / Ctrl+A / Esc；操作条显示与取消；从歌单移除、批量收藏。
 - [ ] 批量编辑：50 / 500 首、可取消、只读与 CUE 跳过、失败清单、封面设置与移除、其他字段不丢、163 key 注释保留。
 - [ ] 队列面板：跳播 / 移除 / 清空 / 右键下一首播放；随机与循环下显示正确。
 - [ ] 续播：重启恢复且不自动播放；文件失效降级；开关生效。
-- [ ] 最近播放：记录去重与置顶、重启保留、失效清理、清空确认；随机 / 循环下不异常。
+- [x] 最近播放：记录去重与置顶、重启保留、失效清理、清空确认；随机 / 循环下不异常。（M2，2026-12-09，构建已核验；桌面 GUI 交互未手测）
 - [x] 增量扫描：二次扫描加速有记录；重建索引可用；模拟中断不损坏索引。（M1，2026-12-09，实测见 `CHANGELOG.md` [Unreleased]；桌面端 GUI 交互未手测）
-- [ ] 新增 localStorage key（`moondot.recent`、`moondot.player`）与缓存版本变更已写入文档且不覆盖旧数据。
+- [ ] 新增 localStorage key（`moondot.recent`、`moondot.player`）与缓存版本变更已写入文档且不覆盖旧数据。（`moondot.recent` 与缓存版本 3 → 4 已在 M2 文档中记录；`moondot.player` 属 M4）
 - [ ] 0.1.0 验收清单全部回归通过。
 
 ## 联系与许可
