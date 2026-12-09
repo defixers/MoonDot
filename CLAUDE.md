@@ -53,12 +53,13 @@ src/
   lib/lyrics.ts        LRC 解析与当前行计算
   lib/cover.ts         封面按需加载 + 会话缓存
   lib/recent.ts        最近播放记录（moondot.recent）
+  lib/player-state.ts  播放现场持久化（moondot.player）
   composables/useSelection.ts  列表多选状态（Set + Shift 锚点，视图/搜索/排序变化时清空）
   stores/ui.ts         主题、音量、当前视图、搜索、Toast、Confirm
   stores/library.ts    曲库、扫描进度、收藏、文件夹、专辑/艺术家派生数据
   stores/player.ts     播放队列、播放状态轮询、歌词、循环/随机
   stores/playlists.ts  多层歌单树：嵌套、移动、整树删除、深度取歌
-  components/          TitleBar、SideBar、TrackList、CoverThumb、SelectionBar、BatchTagEditor、PlayerBar…
+  components/          TitleBar、SideBar、TrackList、CoverThumb、SelectionBar、BatchTagEditor、QueuePanel、PlayerBar…
   views/               LibraryView、AlbumsView、AlbumView、ArtistsView、ArtistView、NowPlayingView、SettingsView
   styles/tokens.css    设计令牌（明暗主题）
   styles/base.css      重置、应用布局、通用控件
@@ -119,6 +120,19 @@ licenses/                第三方字体许可证
 4. 前端每 250ms 调 `audio_state` 拉取位置；后端每 100ms 更新快照。
 5. 播放自然结束时后端发 `audio:ended` 一次，前端处理循环 / 下一首。
 6. 切歌通过递增 `loadToken` 丢弃过期返回，避免快速点击导致状态错乱。
+
+### 播放队列与现场恢复
+
+1. 队列抽屉：`ui.queueOpen` 控制 `QueuePanel.vue`，数据来自 `player.queue` / `index` /
+   `upcomingTracks` / `historyTracks`（`history` 存 track id，避免队列编辑后下标错位）；
+   双击 `player.jumpTo(index)`，右键菜单复用 `ContextMenu`。切歌高亮由 `player.current` 驱动，
+   面板不要自己维护播放状态。
+2. 续播：`lib/player-state.ts` 读写 `moondot.player`（`{ version: 1, trackIds, index, position,
+   repeat, shuffle }`，队列上限 1000）。只在 `player.ts` 内写入——播放中每 5 秒、暂停 / 切歌 /
+   拖动 / 队列变更 / `beforeunload` / `pagehide`；不要在组件里直接写这个 key。
+3. 恢复在 `library.init()` 之后执行：按 id 映射回 `Track`，过滤失效项，`loadCurrent(false)` 静默加载
+   并保持暂停，失败时逐个剔除坏曲目，最后 `seek(position)`；设置里的「记住播放进度」关闭时
+   清除已存现场，不再写入。恢复不能自动出声，也不能因为一个坏文件阻断启动。
 
 ### 系统媒体
 
@@ -200,6 +214,7 @@ licenses/                第三方字体许可证
 | 收藏 | `localStorage` | `moondot.favorites` |
 | 歌单 | `localStorage` | `moondot.playlists` |
 | 最近播放 | `localStorage` | `moondot.recent` |
+| 播放现场（队列 / 进度 / 循环 / 随机） | `localStorage` | `moondot.player` |
 
 `public/theme-init.js` 在首帧前读取 `moondot.ui`，把 `data-theme`、`data-density`、`data-accent` 与主题色变量写到 `<html>`，避免主题闪烁。
 改主题存储格式时要同步修改这个脚本。
@@ -359,11 +374,11 @@ pnpm tauri dev
 - [x] 专辑 / 艺术家入口与详情页；未知专辑按文件夹分组；CUE 归组与排序正确；1000 专辑滚动不卡。（M2，2026-12-09，构建已核验；桌面 GUI 交互与 1000 专辑滚动未手测）
 - [x] 多选：Ctrl / Shift / Ctrl+A / Esc；操作条显示与取消；从歌单移除、批量收藏。（M3，2026-12-09，构建已核验；桌面 GUI 交互未手测）
 - [x] 批量编辑：50 / 500 首、可取消、只读与 CUE 跳过、失败清单、封面设置与移除、其他字段不丢、163 key 注释保留。（M3，2026-12-09，Rust 单测覆盖 patch 合并/跳过/取消；桌面 GUI 与 50/500 首实测未做）
-- [ ] 队列面板：跳播 / 移除 / 清空 / 右键下一首播放；随机与循环下显示正确。
-- [ ] 续播：重启恢复且不自动播放；文件失效降级；开关生效。
+- [x] 队列面板：跳播 / 移除 / 清空 / 右键下一首播放；随机与循环下显示正确。（M4，2026-12-09，构建已核验；桌面 GUI 交互未手测）
+- [x] 续播：重启恢复且不自动播放；文件失效降级；开关生效。（M4，2026-12-09，构建已核验；桌面 GUI 交互未手测）
 - [x] 最近播放：记录去重与置顶、重启保留、失效清理、清空确认；随机 / 循环下不异常。（M2，2026-12-09，构建已核验；桌面 GUI 交互未手测）
 - [x] 增量扫描：二次扫描加速有记录；重建索引可用；模拟中断不损坏索引。（M1，2026-12-09，实测见 `CHANGELOG.md` [Unreleased]；桌面端 GUI 交互未手测）
-- [ ] 新增 localStorage key（`moondot.recent`、`moondot.player`）与缓存版本变更已写入文档且不覆盖旧数据。（`moondot.recent` 与缓存版本 3 → 4 已在 M2 文档中记录；`moondot.player` 属 M4）
+- [x] 新增 localStorage key（`moondot.recent`、`moondot.player`）与缓存版本变更已写入文档且不覆盖旧数据。（`moondot.recent`、`moondot.player` 与缓存版本 3 → 4 均已写入文档；现有 key 未改名）
 - [ ] 0.1.0 验收清单全部回归通过。
 
 ## 联系与许可

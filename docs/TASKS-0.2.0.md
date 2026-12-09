@@ -51,9 +51,9 @@ T0.1 → T1.1 → T1.2 → T1.3 → T1.4 → T2.1 → T2.2 → T2.3 → T3.2 →
 | T3.4 | 批量编辑弹窗（预检/进度/结果） | M3 | 1.5d | T3.3 | 完成（12-09） |
 | T3.5 | 批量完成后的缓存与封面刷新 | M3 | 0.5d | T3.4 | 完成（12-09） |
 | T3.6 | M3 验收（50/500 首、163 key、只读、CUE） | M3 | 0.5d | T3.5 | 完成（12-09） |
-| T4.1 | 播放队列抽屉 | M4 | 1.75d | T2.5 | 待开始 |
-| T4.2 | 播放现场持久化与恢复 | M4 | 1.5d | T4.1 | 待开始 |
-| T4.3 | M4 验收 | M4 | 0.5d | T4.2 | 待开始 |
+| T4.1 | 播放队列抽屉 | M4 | 1.75d | T2.5 | 完成（12-09） |
+| T4.2 | 播放现场持久化与恢复 | M4 | 1.5d | T4.1 | 完成（12-09） |
+| T4.3 | M4 验收 | M4 | 0.5d | T4.2 | 完成（12-09） |
 | T5.1 | P1 取舍（F6/F7/F9） | M5 | 0.5d | T4.3 | 待开始 |
 | T5.2 | 交互打磨：键盘 / 焦点 / 空状态 / 减少动效 | M5 | 1d | T5.1 | 待开始 |
 | T5.3 | 体积与性能回归 | M5 | 0.5d | T5.2 | 待开始 |
@@ -244,6 +244,8 @@ T0.1 → T1.1 → T1.2 → T1.3 → T1.4 → T2.1 → T2.2 → T2.3 → T3.2 →
 
 > 2026-12-09 M3 已完成（T3.1–T3.6，用户「写M3」确认后实施）：`8522cc7`（Rust 批量命令）、`5a0ca8b`（多选 + 操作条）、`b5d180d`（批量编辑弹窗）三个功能提交 + 验收文档提交；`cargo test --lib` 22 passed / 2 ignored，`pnpm build` 通过，JS 231.28 kB / gzip 76.87 kB；50/500 首与 163 key 等 GUI 交互验收项未手测，记录见 §5。下一步是 M4（T4.1），等用户确认后开工。
 
+> 2026-12-09 M4 已完成（T4.1–T4.3，用户「写M4」确认后实施）：`7d59167`（播放队列抽屉）、`85a98e8`（播放现场恢复）两个功能提交 + 验收文档提交；`pnpm build` 通过，JS 240.49 kB / gzip 79.52 kB；队列与续播的桌面 GUI 交互验收项未手测，记录见 §5。下一步是 M5（T5.1），等用户确认后开工。
+
 ## 5. 变更记录
 
 ### 2026-12-06 T0.1 任务清单交付
@@ -280,3 +282,11 @@ T0.1 → T1.1 → T1.2 → T1.3 → T1.4 → T2.1 → T2.2 → T2.3 → T3.2 →
 - 前端：新增 `src/composables/useSelection.ts`（`Set<string>` + Shift 锚点，按当前可见顺序，视图 / 搜索 / 排序变化清空）、`SelectionBar.vue`（已选 N 首 · 全选 · 取消 · 批量编辑 · 加入歌单 · 收藏 / 取消收藏 · 从当前歌单移除）、`BatchTagEditor.vue`（预检可写 / 只读 / CUE 统计、字段开关、封面保留 / 清除 / 设置、进度与取消、结果清单可复制）；`TrackList` / `TrackRow` 增加 `selectable` / `selected` 与选中列，`LibraryView` 支持 Ctrl / Shift / Ctrl+A / Esc 并把批量结果写回 `library.updateTrack`、`player.refreshTrack`、`cover.invalidateCover`；批量收藏一次写入 localStorage。
 - 验证：`cargo check --manifest-path src-tauri/Cargo.toml` 通过（0 warning）；`cargo test --lib` 22 passed / 0 failed / 2 ignored（新增批量 patch 三态、CUE 跳过、重排范围三个单测）；`pnpm build` 通过，JS 231.28 kB / gzip 76.87 kB（0.1.0 为 189.36 kB / 65.95 kB，gzip 约 +16.5%）。
 - 未做：桌面端 GUI 手测（50 / 500 首写入、取消、只读 / CUE / 损坏文件清单、封面设置与移除、写前后 163 key 与其余字段核对）。真实曲库仅 27 首，未做 500 首实测；ROADMAP F2 交互验收项按实现与构建核验，未在桌面上逐项勾选。
+
+### 2026-12-09 M4 完成（T4.1–T4.3）
+
+- 用户「写M4」确认后自 T4.1 起实施，两个功能提交：`7d59167 feat: 新增播放队列抽屉`（T4.1）、`85a98e8 feat: 支持续播上次播放现场`（T4.2），验收与文档随 T4.3 单独提交。
+- 队列面板：新增 `QueuePanel.vue`（右侧抽屉：当前曲目高亮、待播列表、可折叠播放历史；双击跳播；右键「下一首播放 / 收藏 / 在文件夹中显示 / 从队列移除」；顶部清空走 `ui.confirm`）；`player.ts` 把 `history` 改为 track id 数组并暴露 `upcomingTracks` / `historyTracks` / `jumpTo()`；`PlayerBar.vue` 新增队列按钮与待播数角标；`ui.queueOpen` + `toggleQueue()` 控制抽屉，Esc 关闭。
+- 续播：新增 `src/lib/player-state.ts`（`moondot.player` version 1，`trackIds` / `index` / `position` / `repeat` / `shuffle`，队列上限 1000；读取时校验并过滤）；`player.ts` 在播放中每 5 秒、暂停 / 切歌 / 拖动 / 队列变更 / `beforeunload` / `pagehide` 节流写入，`initialize()` 监听开关变化；新增 `restoreState()` 在 `library.init()` 之后按 id 映射、过滤失效项、`loadCurrent(false)` 静默加载（失败则逐个剔除该曲目）后 `seek(position)`，恢复后保持暂停，音频会话为空；设置 → 新增「播放」分区与「记住播放进度」开关（默认开，关闭时清除已存现场）。
+- 验证：`pnpm build` 通过（vue-tsc + Vite，1.24s），JS 240.49 kB / gzip 79.52 kB（0.1.0 为 189.36 kB / 65.95 kB，gzip 约 +20.6%）；`cargo check` 通过；`cargo test --lib` 22 passed / 2 ignored（前端改动未影响）；`pnpm tauri dev` 启动冒烟编译成功、`moondot.exe` 正常启动无 panic（使用现有 v4 缓存）。
+- 未做：桌面端 GUI 交互手测（队列按钮 / 角标 / 双击跳播 / 右键菜单 / 清空、关闭重开后的恢复与暂停、开关关闭后重开为空、删除文件后的降级）。本机无法在桌面环境中点击窗口，验收按实现、构建与启动冒烟核验。
