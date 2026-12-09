@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { open } from '@tauri-apps/plugin-dialog'
 import { api } from '../lib/api'
+import { buildAlbums, artistName } from '../lib/albums'
 import { isTauri } from '../lib/env'
 import { folderLabel } from '../lib/format'
 import type { LibraryData, ScanProgress, Track } from '../types'
@@ -48,6 +49,13 @@ export const useLibraryStore = defineStore('library', () => {
     if (!progress || progress.total <= 0) return 0
     return Math.round((progress.scanned / progress.total) * 100)
   })
+
+  /** Album aggregation shared by the 专辑 / 艺术家 views and sidebar counts. */
+  const allAlbums = computed(() => buildAlbums(data.value.tracks))
+  const albumCount = computed(() => allAlbums.value.length)
+  const artistCount = computed(
+    () => new Set(data.value.tracks.map((track) => artistName(track))).size,
+  )
 
   /** Folder tree derived from the scanned filesystem + track paths. */
   const folderIndex = computed(() => {
@@ -281,6 +289,9 @@ export const useLibraryStore = defineStore('library', () => {
     favorites,
     favoriteSet,
     trackMap,
+    allAlbums,
+    albumCount,
+    artistCount,
     init,
     addFolder,
     rescan,

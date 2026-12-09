@@ -277,10 +277,12 @@ function toggleTheme() {
         <button class="nav-item" :class="{ 'is-active': isActive('albums') }" @click="goAlbums">
           <Disc3 :size="16" />
           <span>专辑</span>
+          <span class="nav-count">{{ library.albumCount }}</span>
         </button>
         <button class="nav-item" :class="{ 'is-active': isActive('artists') }" @click="goArtists">
           <MicVocal :size="16" />
           <span>艺术家</span>
+          <span class="nav-count">{{ library.artistCount }}</span>
         </button>
         <button class="nav-item" :class="{ 'is-active': isActive('recent') }" @click="goRecent">
           <History :size="16" />
