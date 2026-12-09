@@ -8,6 +8,7 @@ import type {
   ToastKind,
   Track,
   View,
+  ViewKind,
 } from '../types'
 import { clamp } from '../lib/format'
 
@@ -169,17 +170,42 @@ export const useUiStore = defineStore('ui', () => {
   }
 
   // ---------- navigation ----------
+  // Searchable track lists; these keep `lastListView` so back from Now Playing
+  // or Settings always lands on a browsable list.
+  const LIST_KINDS: ViewKind[] = ['library', 'favorites', 'playlist', 'folder', 'recent']
+  // Sidebar destinations. Navigating here starts a fresh level instead of
+  // stacking, so the titlebar never shows a back button on them.
+  const TOP_LEVEL_KINDS: ViewKind[] = [...LIST_KINDS, 'albums', 'artists']
+
   const view = ref<View>({ kind: 'library', title: '全部音乐' })
   const lastListView = ref<View>({ kind: 'library', title: '全部音乐' })
+  const backStack = ref<View[]>([])
   const search = ref('')
 
-  const isList = (candidate: View) =>
-    ['library', 'favorites', 'playlist', 'folder'].includes(candidate.kind)
+  const isList = (candidate: View) => LIST_KINDS.includes(candidate.kind)
+  const isTopLevel = (candidate: View) => TOP_LEVEL_KINDS.includes(candidate.kind)
 
-  function navigate(next: View) {
+  function sameView(a: View, b: View): boolean {
+    return a.kind === b.kind && (a.id ?? '') === (b.id ?? '')
+  }
+
+  function applyView(next: View) {
     search.value = ''
     view.value = next
     if (isList(next)) lastListView.value = next
+  }
+
+  function navigate(next: View) {
+    const previous = view.value
+    if (isTopLevel(next)) {
+      // Fresh sidebar navigation: drop the detail breadcrumb.
+      backStack.value = []
+    } else if (!sameView(previous, next)) {
+      // Detail pages (album / artist / now / settings) push one lightweight
+      // entry so back returns to where the user came from.
+      backStack.value = [...backStack.value, previous].slice(-20)
+    }
+    applyView(next)
   }
 
   function openNow() {
@@ -191,7 +217,10 @@ export const useUiStore = defineStore('ui', () => {
   }
 
   function back() {
-    navigate(lastListView.value)
+    const stack = backStack.value
+    const target = stack.length > 0 ? stack[stack.length - 1] : lastListView.value
+    backStack.value = stack.slice(0, -1)
+    applyView(target)
   }
 
   // ---------- toasts ----------
@@ -274,7 +303,10 @@ export const useUiStore = defineStore('ui', () => {
     lastVolume,
     view,
     lastListView,
+    backStack,
     search,
+    isTopLevel,
+    isList,
     toasts,
     confirmState,
     editingTrack,

@@ -8,6 +8,10 @@ import ToastStack from './components/ToastStack.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import TagEditor from './components/TagEditor.vue'
 import LibraryView from './views/LibraryView.vue'
+import AlbumsView from './views/AlbumsView.vue'
+import AlbumView from './views/AlbumView.vue'
+import ArtistsView from './views/ArtistsView.vue'
+import ArtistView from './views/ArtistView.vue'
 import NowPlayingView from './views/NowPlayingView.vue'
 import SettingsView from './views/SettingsView.vue'
 import { useLibraryStore } from './stores/library'
@@ -19,6 +23,10 @@ const library = useLibraryStore()
 const player = usePlayerStore()
 
 const viewComponent = computed(() => {
+  if (ui.view.kind === 'albums') return AlbumsView
+  if (ui.view.kind === 'album') return AlbumView
+  if (ui.view.kind === 'artists') return ArtistsView
+  if (ui.view.kind === 'artist') return ArtistView
   if (ui.view.kind === 'now') return NowPlayingView
   if (ui.view.kind === 'settings') return SettingsView
   return LibraryView

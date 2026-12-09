@@ -5,6 +5,7 @@ import {
   Folder,
   FolderPlus,
   Heart,
+  History,
   ListMusic,
   LoaderCircle,
   Music2,
@@ -67,6 +68,9 @@ const baseTracks = computed<Track[]>(() => {
       .map((id) => library.trackById(id))
       .filter((track): track is Track => !!track)
   }
+  // Filled in by the recent-playback feature (T2.5); keep the page empty
+  // until then so it never pretends the whole library is recent.
+  if (ui.view.kind === 'recent') return []
   return library.data.tracks
 })
 
@@ -110,6 +114,7 @@ const title = computed(() => {
   if (ui.view.kind === 'favorites') return '我的收藏'
   if (ui.view.kind === 'playlist') return currentPlaylist.value?.name ?? '播放列表'
   if (ui.view.kind === 'folder') return ui.view.title || '文件夹'
+  if (ui.view.kind === 'recent') return '最近播放'
   return '全部音乐'
 })
 
@@ -129,6 +134,7 @@ const emptyKind = computed(() => {
   if (ui.view.kind === 'library' && library.data.folders.length === 0) return 'no-folders'
   if (library.scanning && displayTracks.value.length === 0) return 'scanning'
   if (ui.search.trim()) return 'search'
+  if (ui.view.kind === 'recent') return 'recent'
   if (ui.view.kind === 'favorites') return 'favorites'
   if (ui.view.kind === 'playlist') return 'playlist'
   if (ui.view.kind === 'folder') return 'folder'
@@ -393,6 +399,11 @@ async function addFolder() {
           <Search :size="28" class="muted-icon" />
           <h2>没有找到匹配的歌曲</h2>
           <button class="btn btn-ghost" @click="ui.search = ''">清除搜索</button>
+        </template>
+        <template v-else-if="emptyKind === 'recent'">
+          <History :size="28" class="muted-icon" />
+          <h2>最近播放为空</h2>
+          <p>播放过的歌曲会出现在这里。</p>
         </template>
         <template v-else-if="emptyKind === 'favorites'">
           <Heart :size="28" class="muted-icon" />

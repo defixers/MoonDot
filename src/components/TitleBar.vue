@@ -25,9 +25,12 @@ function windowHandle() {
   }
 }
 
-const isList = computed(() =>
-  ['library', 'favorites', 'playlist', 'folder'].includes(ui.view.kind),
+// Only track lists own the titlebar search; browse pages (albums / artists)
+// keep their own filter input so the titlebar semantics stay unchanged.
+const supportsSearch = computed(() =>
+  ['library', 'favorites', 'playlist', 'folder', 'recent'].includes(ui.view.kind),
 )
+const showBack = computed(() => !ui.isTopLevel(ui.view))
 
 let unlisten: (() => void) | null = null
 
@@ -115,14 +118,14 @@ onUnmounted(() => {
   <header class="titlebar" data-tauri-drag-region @dblclick="onDoubleClick">
     <div class="titlebar-left">
       <button
-        v-if="!isList"
+        v-if="showBack"
         class="icon-btn back"
         title="返回"
         @click="ui.back()"
       >
         <ArrowLeft :size="16" />
       </button>
-      <span v-if="!isList" class="titlebar-label">{{ ui.view.title }}</span>
+      <span v-if="!supportsSearch" class="titlebar-label">{{ ui.view.title }}</span>
 
       <label v-else class="field search-field">
         <Search :size="15" />

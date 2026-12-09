@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import {
+  Disc3,
   FolderPlus,
   Heart,
+  History,
   Library,
   LoaderCircle,
+  MicVocal,
   Moon,
   Plus,
   Settings,
@@ -66,6 +69,18 @@ function goLibrary() {
 
 function goFavorites() {
   ui.navigate({ kind: 'favorites', title: '我的收藏' })
+}
+
+function goAlbums() {
+  ui.navigate({ kind: 'albums', title: '专辑' })
+}
+
+function goArtists() {
+  ui.navigate({ kind: 'artists', title: '艺术家' })
+}
+
+function goRecent() {
+  ui.navigate({ kind: 'recent', title: '最近播放' })
 }
 
 function goPlaylist(playlist: Playlist) {
@@ -258,6 +273,18 @@ function toggleTheme() {
           <Library :size="16" />
           <span>全部音乐</span>
           <span class="nav-count">{{ library.data.tracks.length }}</span>
+        </button>
+        <button class="nav-item" :class="{ 'is-active': isActive('albums') }" @click="goAlbums">
+          <Disc3 :size="16" />
+          <span>专辑</span>
+        </button>
+        <button class="nav-item" :class="{ 'is-active': isActive('artists') }" @click="goArtists">
+          <MicVocal :size="16" />
+          <span>艺术家</span>
+        </button>
+        <button class="nav-item" :class="{ 'is-active': isActive('recent') }" @click="goRecent">
+          <History :size="16" />
+          <span>最近播放</span>
         </button>
         <button
           class="nav-item"

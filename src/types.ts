@@ -135,7 +135,18 @@ export type ThemeMode = 'system' | 'light' | 'dark'
 export type ResolvedTheme = 'light' | 'dark'
 export type Density = 'compact' | 'standard' | 'spacious'
 
-export type ViewKind = 'library' | 'favorites' | 'playlist' | 'folder' | 'now' | 'settings'
+export type ViewKind =
+  | 'library'
+  | 'favorites'
+  | 'playlist'
+  | 'folder'
+  | 'albums'
+  | 'album'
+  | 'artists'
+  | 'artist'
+  | 'recent'
+  | 'now'
+  | 'settings'
 
 export interface View {
   kind: ViewKind
