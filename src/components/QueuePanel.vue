@@ -128,7 +128,14 @@ onUnmounted(() => {
           <div class="queue-body scroll-area">
             <section v-if="current" class="queue-section">
               <span class="queue-label">正在播放</span>
-              <div class="queue-row is-current" @dblclick="player.toggle()">
+              <div
+                class="queue-row is-current"
+                role="button"
+                tabindex="0"
+                @dblclick="player.toggle()"
+                @keydown.enter="player.toggle()"
+                @keydown.space.prevent="player.toggle()"
+              >
                 <span class="row-main">
                   <Music2 :size="14" class="row-icon" />
                   <span class="row-copy">
@@ -154,8 +161,12 @@ onUnmounted(() => {
                 v-for="(track, offset) in upcoming"
                 :key="`${track.id}-${offset}`"
                 class="queue-row"
+                role="button"
+                tabindex="0"
                 :title="`${track.title} · ${track.artist || '未知艺术家'}`"
                 @click="playAt(player.index + 1 + offset)"
+                @keydown.enter="playAt(player.index + 1 + offset)"
+                @keydown.space.prevent="playAt(player.index + 1 + offset)"
                 @contextmenu="openMenu($event, track)"
               >
                 <span class="row-index">{{ player.index + 2 + offset }}</span>
@@ -180,8 +191,12 @@ onUnmounted(() => {
                   v-for="track in history"
                   :key="track.id"
                   class="queue-row history-row"
+                  role="button"
+                  tabindex="0"
                   :title="`${track.title} · ${track.artist || '未知艺术家'}`"
                   @click="playHistory(track)"
+                  @keydown.enter="playHistory(track)"
+                  @keydown.space.prevent="playHistory(track)"
                 >
                   <span class="row-index">
                     <Clock3 :size="12" />

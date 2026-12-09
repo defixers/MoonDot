@@ -89,6 +89,7 @@ function createAndAdd() {
           placeholder="新建播放列表…"
           spellcheck="false"
           autocomplete="off"
+          autofocus
         />
         <button class="btn btn-sm btn-soft" :disabled="!newName.trim()" type="submit">
           新建并添加

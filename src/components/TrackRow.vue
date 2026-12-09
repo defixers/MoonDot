@@ -133,6 +133,21 @@ function onContextMenu(event: MouseEvent) {
   background: var(--bg-hover);
 }
 
+/* Rows are entered from the keyboard through their inner buttons; reveal them
+   on focus so Tab users are not left with an invisible focus target. */
+.track-row:focus-within {
+  background: var(--bg-hover);
+}
+
+.track-row:focus-within .row-play,
+.track-row:focus-within .row-fav {
+  opacity: 1;
+}
+
+.track-row:focus-within .row-play {
+  transform: scale(1);
+}
+
 .track-row.is-active {
   background: var(--accent-softer);
 }
@@ -234,6 +249,12 @@ function onContextMenu(event: MouseEvent) {
 .row-play:hover {
   background: var(--accent);
   color: var(--accent-contrast);
+}
+
+.row-play:focus-visible,
+.row-fav:focus-visible {
+  opacity: 1;
+  transform: scale(1);
 }
 
 .equalizer {

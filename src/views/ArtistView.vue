@@ -288,6 +288,7 @@ h1 {
 
 .head-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 18px;
 }
@@ -407,6 +408,23 @@ h1 {
 
   h1 {
     font-size: var(--text-xl);
+  }
+}
+
+@media (max-width: 640px) {
+  .artist-head {
+    flex-direction: column;
+    gap: 14px;
+    padding-bottom: 14px;
+  }
+
+  .cover-frame {
+    width: 112px;
+    height: 112px;
+  }
+
+  .head-copy {
+    justify-content: flex-start;
   }
 }
 
